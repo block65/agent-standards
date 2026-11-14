@@ -29,8 +29,9 @@
 		{
 			"name": "pear",
 			"source": {
-				"source": "github",
-				"repo": "block65/pear"
+				"source": "git-subdir",
+				"url": "git@github.com:block65/pear.git",
+				"path": "src/block65/pear"
 			},
 			"description": "Live local code review, with the pear-review skill that services or authors comments through the pear CLI"
 		}
