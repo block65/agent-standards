@@ -14,6 +14,9 @@ Banned from all output: prose, comments, commits, chat.
   developers read a git fork. A git fork, `fork()` or forking a process or
   subagent is fine.
 - "ladder": say "order" or "sequence", and list the steps.
+- "gate" as a verb ("gated on", "gates the deploy"): say what happens:
+  "requires", "blocks", "waits for", "runs only when". A gate as a noun, such
+  as a deployment gate, is fine.
 - costume framing ("masquerading as", "dressed up as", "disguised as"): name
   what the thing is and does.
 
