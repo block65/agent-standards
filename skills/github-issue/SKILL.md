@@ -18,9 +18,10 @@ changes, edit the body to what is true now.
 
 Read the consuming project's `## GitHub Issues` block (in `AGENTS.md` or
 `CLAUDE.md`) for the repo, the issue types (set with `--type`, never as a
-label), the AI-filed label, the `area/*` labels, and an optional upload command
-that prints a public URL. With no block, ask the user for the repo, use
-`Bug`/`Enhancement`, and transcribe media instead of uploading.
+label), the `area/*` labels, and an optional upload command that prints a
+public URL. With no block, ask the user for the repo, use `Bug`/`Feature`/`Task`,
+and transcribe media instead of uploading. The badge row marks an agent-filed
+issue; apply no AI-filed label.
 
 ## How much to investigate
 
@@ -43,20 +44,21 @@ one line and file anyway.
 
 ## Create
 
-1. Write the title as the standard's "Title: the working outcome" says: the
-   behaviour that should hold, in the shape for its type, with no area prefix
-   and no mechanism. Then the body: badge row, then the fields for its type
-   (bug, enhancement for a capability gap, task for a chore), steps tagged with
-   their provenance.
+1. Write the title as the standard's "Title" section says, in the shape for
+   its type: a bug by what the user experiences and what triggers it, a
+   feature or task as an imperative, with no area prefix, no mechanism and no
+   fix. Then the body: badge row, then the fields for its type (bug, feature
+   for a capability gap, task for a chore or tooling), steps tagged with their
+   provenance.
 2. Create it. If a configured label does not exist in the repo, drop it and
    name it in the output; create no labels, and let no missing label or type
    block the create.
 
    ```sh
    gh issue create --repo "$REPO" \
-     --title "<the working outcome>" \
+     --title "<title>" \
      --body "<body>" \
-     --type Bug --label "$AI_LABEL" --label area/<surface>
+     --type Bug --label area/<surface>
    ```
 
 3. Only when the investigation produced more than the body holds (verification
