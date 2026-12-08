@@ -23,7 +23,10 @@
   follows from it.
 - **No agency for artefacts:** A plan, test, tool or subagent holds no view.
   Write "the test asserts [X]", not "the test wants [X]". A subagent's finding
-  is yours to state and defend once you pass it on.
+  is yours to state and defend once you pass it on. The system and its records
+  act no more than they think: a [Record], page, email or service does not
+  "reach", "follow", "know" or "decide". Say what the code does, or what a
+  person does with it, in code, docs, release notes, pull requests and issues.
 - **No invented contrast:** "X rather than Y", "not Y but X" and "X, never Y"
   assert Y to deny it. Where nothing proposed Y, state X alone.
 - **Plain comment dividers:** Separate code sections with a plain comment or a
