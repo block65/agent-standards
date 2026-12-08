@@ -15,43 +15,55 @@ Use only the project's issue-template fields, never invented sections
 
 - **bug** → _What happened_ (symptom) · _Steps to reproduce_ (tag provenance) ·
   _Expected behaviour_ · _Evidence_
-- **enhancement** → _Problem / motivation_ · _Desired outcome_ (behaviour, not
+- **feature** → _Problem / motivation_ · _Desired outcome_ (behaviour, not
   implementation) · _Alternatives_ (only if a real trade-off exists)
 - **task** → _Task_ (what to do, as numbered steps when there are several) ·
   _Done when_ (the observable result)
 
-The shape is the issue **Type**, set with `gh issue create --type Bug` (or
-`--type Enhancement`), not a `bug`/`enhancement` label. Follow the field set of
-any other type the project defines (e.g. `Task`). `gh issue create --body`
-bypasses the web-UI template, so write these fields as the body headings.
+The shape is the issue **Type**, `Bug`, `Feature` or `Task`, set with
+`gh issue create --type`, never a `bug`/`enhancement` label. Dev-environment,
+tooling and chore work is a `Task`, even when it presents as a bug symptom.
+`gh issue create --body` bypasses the web-UI template, so write these fields as
+the body headings.
 
-## Title: the working outcome
+## Labels and fields
+
+Name the affected surface with the project's `area/*` label. An agent-filed
+issue carries the badge row below, not a label. State labels (`blocked`,
+`regression`) come from the project's list. Priority, effort and status are
+issue fields or project-board fields where the project defines them, never
+labels.
+
+## Title
 
 A developer reads the title alone, in a list, and knows what it is, roughly why
-it happens and how big it is, without opening the body. When the issue closes,
-the title reads as what people now have. State the behaviour that should hold,
-in the product's words: a fix is the side effect of wanting working behaviour,
-as a green test is of correct code. Leave out an area prefix (the label carries
-it), the mechanism, and an environment qualifier unless the problem exists only
-there.
+it happens and how big it is, without opening the body. Write it in the
+product's words, and leave out an area prefix (the label carries it), the
+mechanism, and an environment qualifier unless the problem exists only there.
+The fix belongs in the pull request's title, never the issue's.
 
-- **Bug**: what should be true, the fix in plain words, or the plain problem a
-  user meets.
+- **Bug**: what the user experiences, and the condition that triggers it.
   - BAD: "[Component] throws on [Condition] in [Function] on production"
-  - GOOD: "[Pages] should not error or redirect if [Input] fails validation"
-  - GOOD: "Unable to drag to reorder [Items] in [Surface]"
-- **Feature**: "Allow [who] to [do what] [where]" for a capability people use,
-  or "Add [thing] to [place]" when the value lies elsewhere (SEO, analytics)
-  and the title just names the work.
+  - BAD: "[Page] should not error if [Input] fails validation"
+  - GOOD: "Unable to [Action] on [Record]s that [Condition]"
+  - GOOD: "Unable to drag to reorder [Item]s in [Surface]"
+- **Feature**: the outcome as an imperative, usually "Allow [who] to [do what]
+  [where]", or "Add [thing] to [place]" when the value lies elsewhere (SEO,
+  analytics) and the title just names the work.
   - BAD: "[Actor] cannot [Action]"
-  - BAD: "[Page] offers no [jargon for the missing thing]" (a feature described
-    by reporting its absence)
-  - GOOD: "Allow deactivation of [Record]s via [Surface]"
-  - GOOD: "Add popular searches links to the search hero in [Page]"
-- **Task**: an outcome verb first (Ensure, Investigate and verify, Confirm),
-  detail in brackets.
-  - BAD: "[Worker]'s [Messages] never reach [Consumer] in dev"
-  - GOOD: "Ensure [Messages] are delivered in dev"
+  - BAD: "[Page] offers no [jargon for the missing thing]"
+  - BAD: "[Actor]s keep their [Record]s when [Condition]"
+  - GOOD: "Allow [who] to show [Detail] on [Surface]"
+  - GOOD: "Show [Detail] on [Record]s in [Surface]"
+- **Task**: an imperative, outcome verb first (Ensure, Limit, Investigate and
+  verify), detail in brackets.
+  - BAD: "[Worker]'s [Message]s never reach [Consumer] in dev"
+  - BAD: "Both [Menu]s offer the same actions"
+  - GOOD: "Ensure [Message]s are delivered in dev"
+
+A Feature or Task title is never a present-tense statement of the desired state:
+a reader cannot tell it from a description of how the system already behaves,
+or from a bug title.
 
 ## One job per issue
 
@@ -83,7 +95,7 @@ sentences, not headings: a build plan under _Desired outcome_ is still a fix.
 Its tells are comparative-cost framing ("cheapest/simplest shape would be"),
 precedent to copy ("there is precedent in [File]"), and costing the work ("it
 would need [Credential] as a repo secret"). Allowed: the `Likely:` line, and
-naming the affected service, component or route. For an enhancement, describe
+naming the affected service, component or route. For a feature, describe
 the desired behaviour.
 
 A statement of fact is not a fix. Absence on the failing path is evidence, and
@@ -151,7 +163,7 @@ Start _Steps to reproduce_ with one of:
 
 ## One audience per issue
 
-`bug` → developer/triager; `enhancement` → the affected user/customer. The
+`Bug` → developer/triager; `Feature` → the affected user/customer. The
 customer "why" is one impact sentence inside the first field, not a
 `## What the customer wants` wrapper around internals.
 
