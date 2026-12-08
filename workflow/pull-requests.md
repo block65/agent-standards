@@ -1,8 +1,41 @@
 # Pull Request Authoring
 
-The [Git](git.md) rules bind a pull request too: the title follows the
-conventional-commit subject rules, and the body states why, not what. A body
-writable from `git diff` alone gets rewritten as why.
+## Title, label and issue
+
+GitHub writes a project's release notes from the titles of the pull requests
+merged since the last release, so the title is the change's record. Title a
+pull request in plain words for what it does for the people who use the
+product, never as a conventional-commit subject; the commits keep the
+[Git](git.md) format.
+
+BAD:
+
+```text
+fix([scope]): handle missing [Field] in [Handler]
+```
+
+GOOD:
+
+```text
+Show [Record]s that have no [Field] on the [Page]
+```
+
+Where the project has `area/*` labels, label a pull request with the one for
+the surface its change shows in, since the release notes group by it. Work no
+user sees takes the project's internal area.
+
+Every pull request has an issue, and one issue may have several pull requests.
+A pull request that fully resolves its issue carries `Closes #N` so a squash
+keeps the auto-close.
+
+Push the branch to the canonical repository and open the pull request there,
+never from a fork: GitHub runs no `pull_request` workflow on a pull request
+from a fork of a private repository, so it merges with no CI.
+
+## Body
+
+The body states why, not what. A body writable from `git diff` alone gets
+rewritten as why.
 
 Write at most two paragraphs of prose, in the present tense, describing the tree
 after the merge. State what the change enables, who gains from it, and by how
@@ -13,7 +46,7 @@ much where that is measurable. Add a line where one of these applies:
   flip first
 - verification performed by hand
 
-Keep it forward-looking. A `fix:` states the failure it removes in one line, and
+Keep it forward-looking. A fix states the failure it removes in one line, and
 a migration names what a consumer changes; leave out the prior behaviour and
 denials of worries nobody raised.
 
@@ -21,9 +54,7 @@ Outside a release pull request, name no version: the number depends on what
 merges first, so the release notes carry it.
 
 Leave the diff and the mechanism to the files; a paraphrase goes stale on the
-next push and, under a squash merge, becomes the commit message. A pull request
-that fully resolves an issue carries `Closes #N` so a squash keeps the
-auto-close.
+next push and, under a squash merge, becomes the commit message.
 
 Where the project checks in a pull request template, fill its fields and add no
 others. With no template, write the body without headings (no `## Summary`,

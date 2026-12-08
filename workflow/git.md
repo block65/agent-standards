@@ -39,6 +39,12 @@ feat([scope]): support [capability] for [consumer]
 A commit that fully resolves an issue ends with a `Closes #N` footer, one line
 per issue. A bare `#N` only links, and leaves the issue open.
 
+## Branches
+
+Branch off an up-to-date `main` for every change, and name the branch
+`type/short-kebab-summary` with its conventional-commit type, including the
+issue when one exists: `fix/issue-[N]-[summary]`.
+
 ## Staging
 
 Commit only the files and hunks changed for the current task, one logical unit
