@@ -141,7 +141,13 @@ export function createGate() {
   not the contents.
 - **Name a function for everything it does.** A `get[Thing]` that also seeds
   a database hides its side effects from every caller; name the whole job, or
-  split the function.
+  split the function. Read the body before naming it. A name that says both
+  what the function does and what it returns is correct. When a name is
+  rejected, rename from the body again: swapping one word keeps the fault.
+- **Plain technical words:** Name things with the standard technical English a
+  reader already knows (`get`, `list`, `create`, `parse`, `count`), never a
+  synonym or an inventive word. A reader skimming the code, human or agent,
+  should understand a name on the first pass.
 - **Event parameters:** Name the event parameter in an event handler `e`.
 - **Entry points and barrels are `main.ts`,** never `index.ts`.
 - **No tense in names:** `expireTime` not `expiresAt`, `expireTtlSecs` not
