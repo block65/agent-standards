@@ -32,6 +32,9 @@ Push the branch to the canonical repository and open the pull request there,
 never from a fork: GitHub runs no `pull_request` workflow on a pull request
 from a fork of a private repository, so it merges with no CI.
 
+Before opening a pull request, run the `jev-naming` skill over the branch and
+rename what it rules on, so naming is settled before a reviewer reads the diff.
+
 ## Body
 
 The body states why, not what. A body writable from `git diff` alone gets
