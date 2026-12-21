@@ -261,11 +261,9 @@ def is_generated(path: str, cwd: str) -> bool:
     return verdict
 
 
-def is_excluded(path: str, excludes: tuple[str, ...], cwd: str = "") -> bool:
+def is_excluded(path: str, cwd: str) -> bool:
     probe = "/" + path
-    if any(token in probe for token in excludes):
-        return True
-    return bool(excludes) and bool(cwd) and is_generated(path, cwd)
+    return any(token in probe for token in DEFAULT_EXCLUDES) or is_generated(path, cwd)
 
 
 def comment_prefixes(path: str) -> tuple[str, ...]:
@@ -300,19 +298,20 @@ def classify(block: list[str], deletes_code: bool) -> tuple[str, str]:
     return "comment-added", "judge"
 
 
-def describes(path: str, cwd: str, after: int) -> str:
-    """The first line of code the comment block sits above. A comment cannot be
-    rated without the code it claims to explain."""
+def read_lines(path: str, cwd: str) -> list[str] | None:
     try:
         with open(os.path.join(cwd, path), encoding="utf-8", errors="replace") as fh:
-            body = fh.read().splitlines()
+            return fh.read().splitlines()
     except OSError:
-        return ""
+        return None
 
-    prefixes = comment_prefixes(path)
+
+def describes(body: list[str], prefixes: tuple[str, ...], after: int) -> str:
+    """The first line of code the comment block sits above. A comment cannot be
+    rated without the code it claims to explain."""
     for line in body[after - 1 : after + 12]:
         if line.strip() and not is_comment(line, prefixes):
-            return line.rstrip()
+            return line.strip()
     return ""
 
 
@@ -367,23 +366,26 @@ def deleted_reasons(hunk: Hunk, prefixes: tuple[str, ...]) -> list[Finding]:
     return findings
 
 
-def scan_comments(hunks: list[Hunk], excludes: tuple[str, ...], cwd: str) -> list[Finding]:
+def scan_comments(hunks: list[Hunk], cwd: str, *, include_generated: bool) -> list[Finding]:
     findings: list[Finding] = []
+    bodies: dict[str, list[str]] = {}
 
     for hunk in hunks:
-        if is_excluded(hunk.path, excludes, cwd):
+        if not include_generated and is_excluded(hunk.path, cwd):
             continue
 
         prefixes = comment_prefixes(hunk.path)
+        if hunk.path not in bodies:
+            bodies[hunk.path] = read_lines(hunk.path, cwd) or []
+        body = bodies[hunk.path]
         deletes_code = any(
             line.strip() and not is_comment(line, prefixes) for line in hunk.removed
         )
         findings.extend(deleted_reasons(hunk, prefixes))
 
         for start, block in group_comments(hunk.added, prefixes):
-            follows = describes(hunk.path, cwd, start + len(block))
+            follows = describes(body, prefixes, start + len(block))
             kind, disposition = classify(block, deletes_code)
-            follows = follows.strip()
             findings.append(
                 Finding(
                     path=hunk.path,
@@ -408,18 +410,15 @@ def scan_file_comments(paths: list[str], cwd: str) -> list[Finding]:
         prefixes = comment_prefixes(path)
         if not prefixes:
             continue
-        try:
-            with open(os.path.join(cwd, path), encoding="utf-8", errors="replace") as fh:
-                body = fh.read().splitlines()
-        except OSError:
+        body = read_lines(path, cwd)
+        if body is None:
             sys.stderr.write(f"diff-check: cannot read {path}\n")
             continue
 
         numbered = list(enumerate(body, start=1))
         for start, block in group_comments(numbered, prefixes):
-            follows = describes(path, cwd, start + len(block))
+            follows = describes(body, prefixes, start + len(block))
             kind, disposition = classify(block, deletes_code=False)
-            follows = follows.strip()
             findings.append(
                 Finding(
                     path=path,
@@ -515,7 +514,6 @@ def main() -> int:
     args = parser.parse_args()
 
     cwd = os.path.abspath(args.repo)
-    excludes = () if args.include_generated else DEFAULT_EXCLUDES
 
     if args.paths:
         findings = scan_file_comments(args.paths, cwd)
@@ -526,7 +524,7 @@ def main() -> int:
         hunks = parse_diff(run_git(diff_args(args), cwd))
         if not args.range and not args.staged:
             hunks.extend(untracked_hunks(cwd, args.only))
-        findings = scan_comments(hunks, excludes, cwd)
+        findings = scan_comments(hunks, cwd, include_generated=args.include_generated)
 
     if args.json:
         print(json.dumps([f.as_dict() for f in findings], indent=2))

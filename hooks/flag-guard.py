@@ -166,7 +166,8 @@ def inside_repo(cwd: str, path: str) -> str | None:
 
 
 def findings(root: str, only: set[str]) -> list[dict]:
-    """Never let a check break the session: any failure here reports nothing."""
+    """Findings in the given repo-relative paths. Never let a check break the
+    session: any failure here reports nothing."""
     if not only:
         return []
     try:
@@ -186,7 +187,7 @@ def findings(root: str, only: set[str]) -> list[dict]:
         )
         if proc.returncode != 0:
             return []
-        return json.loads(proc.stdout or "[]")
+        return [f for f in json.loads(proc.stdout or "[]") if f["path"] in only]
     except (OSError, ValueError, subprocess.SubprocessError):
         return []
 
@@ -278,9 +279,10 @@ def main() -> int:
         if target is None:
             return 0
         record_edit(session, edited)
-        mine = [f for f in findings(root, {target}) if f["path"] == target]
-        if flags(mine) or judges(mine):
-            emit_context(event, flags(mine), judges(mine))
+        mine = findings(root, {target})
+        flagged, judged = flags(mine), judges(mine)
+        if flagged or judged:
+            emit_context(event, flagged, judged)
         return 0
 
     # The runtime sets this once it has seen a hook refuse the same turn. Standing
@@ -298,7 +300,7 @@ def main() -> int:
         return 0
 
     # Stop is the blocking event, so only what the text alone decides reaches it.
-    items = flags([f for f in findings(root, touched) if f["path"] in touched])
+    items = flags(findings(root, touched))
     if not items:
         return 0
 
