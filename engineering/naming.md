@@ -15,6 +15,10 @@ own conventions on top.
   parameters make plain fails. So does a name whose words read in a role other
   than the one meant, such as `[verb][Noun]` for a function that [noun]s a
   [verb].
+- **A short, generic name needs its context nearby.** `ok` and `error` are fine
+  for a module-private function, or for an export of a module meant to be
+  imported as `import * as [module]`, where `[module].ok()` supplies the
+  meaning. An export imported by name carries its own meaning.
 - **Plain technical words:** Name things with the standard technical English a
   reader already knows (`get`, `list`, `create`, `merge`, `parse`, `count`),
   never a synonym or an inventive word. A reader skimming the code, human or
