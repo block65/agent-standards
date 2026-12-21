@@ -11,10 +11,10 @@
 
 ## Type Safety
 
-- **No type assertions:** no `as [Type]`, no `as unknown`, no non-null `!`.
-  Each overrides the checker, which then cannot catch the case it hides. Parse,
-  narrow or fix the upstream type instead. `as const` and `satisfies` are fine:
-  they assert or check without overriding the checker.
+- **No type assertions:** no `as [Type]`, no `as unknown`. Each overrides the
+  checker, which then cannot catch the case it hides. Parse, narrow or fix the
+  upstream type instead. `as const` and `satisfies` are fine: they assert or
+  check without overriding the checker.
 - **Infer types, exported return types included.** Annotate a return type only
   when it defines an intended contract, enables recursion, or is a type
   predicate or assertion signature.
@@ -41,8 +41,6 @@
 - **`const` type parameters:** Use `function<const T>` to preserve literal types
   from arguments.
 - **Fix the type, never add a runtime hack** to avoid a type error.
-- **`as const` objects and derived unions instead of enums:** enums are not
-  erasable and fail under Node's type stripping.
 - **Conditional spreads:** `{ ...(cond && { foo: bar }) }` satisfies a strict
   `?: T` target; where the target declares `?: T | undefined`, pass the value
   directly. Spread a maybe-object as is (`...maybeObj`); a maybe-array needs
@@ -57,7 +55,6 @@
   than assuming one.
 - **Never loosen a flag locally;** fix the type. A target the shared config does
   not cover is a change to that package.
-- **`exactOptionalPropertyTypes` is always on.**
 
 ## Optional Properties
 

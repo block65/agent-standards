@@ -132,9 +132,8 @@ Stop at the first that resolves it; skip only once the evidence runs out.
    writing a file off, list every hunk with a one-phrase reason; one
    self-evident hunk makes the file mixed.
 3. **Stage.** All hunks trivial: `git add <file>`. Some: invoke
-   `block65-tools:stage-hunk` through the Skill tool, never its script via
-   Bash, with the file on the first line of `args` and a plain-language
-   description after:
+   `block65-tools:stage-hunk` through the Skill tool, with the file on the
+   first line of `args` and a plain-language description after:
 
    ```
    Skill(skill="block65-tools:stage-hunk",

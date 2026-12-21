@@ -3,8 +3,6 @@
 ## Platform and Tooling
 
 - **Web Native:** Prefer web-native solutions and browser-standard APIs.
-- **Task runner:** Use the repo's task runner (e.g. moonrepo) if present,
-  otherwise `package.json` scripts.
 - **pnpm catalogs:** Where the workspace has a catalog, a dependency used by
   more than one package moves into it, and every `package.json` references it
   as `"dependency-name": "catalog:"`, never a version string.
@@ -55,15 +53,13 @@
 - **Write the generic form when the logic allows one.** A function that maps,
   groups or transforms without depending on the domain type becomes a generic
   in the toolkit (`mapObject<T, U>`), and the caller passes the domain parts.
-- **Inline a function of up to three lines that has one caller.** It adds a jump
-  without adding a name the reader needs.
 
 ## Error Handling
 
 - **Throw a `CustomError`** from `@block65/custom-error`, never a built-in
   error class (`Error`, `TypeError`, `RangeError`), misuse at construction
   included: a built-in carries no status or machine-readable code for the
-  top-level handler. Tests tell errors apart by `CustomError` type, not message strings.
+  top-level handler.
 - **Sensitive data goes in `debug`, never in the message.** `.debug({ ... })` is
   private and appears only in the server-side `toJSON()`. `details` reaches the
   client via `toJSONSummary()`, so it holds only what a user may read.
@@ -72,9 +68,9 @@
 - **Let rejections bubble.** Where the framework above already surfaces them
   (React Query `query.error`, route loaders to error boundaries, Hono's error
   pipeline, `withSentry`), `await` and let it propagate. Catch only where a
-  rejection has nowhere else to go: fire-and-forget `waitUntil` or keepalive POSTs, top-level
-  entry points outside any handler, code that must continue past a
-  non-essential failure.
+  rejection has nowhere else to go: fire-and-forget `waitUntil` or keepalive
+  POSTs, top-level entry points outside any handler, code that must continue
+  past a non-essential failure.
 - **Every catch does one of:** report with `captureException(err)` or
   equivalent; rethrow with `{ cause: err }`; log at the level the Logging rules
   give; or throw a `CustomError` with `debug` and `details` for the UI. Anything
@@ -165,11 +161,6 @@ knows what missing means. Background: `compend get rust-book option`.
 - **No `?? undefined` in domain logic.** The parse layer converts a boundary's
   absence value to `undefined`; a `?? undefined` above it means that boundary
   is in the wrong place.
-- **Never a scalar sentinel.** `?? ""` or `?? 0` on a required value turns
-  "missing" into "present and wrong", hiding from the type system the absence
-  it would make you handle, and the failure surfaces somewhere unrelated.
-  `?? []` is allowed where an absent list means no items and the fallback
-  reads more simply than a guard.
 - **`??` needs a reason.** Most are a sentinel, an arbitrary default or a
   workaround for a loose type. Write one only where the absent case has a
   defined default, such as a documented option default; otherwise tighten the
@@ -194,8 +185,8 @@ knows what missing means. Background: `compend get rust-book option`.
   describes.
 - **Blank lines are not extraction.** More than about four groups means the
   function does more than one job. Split it.
-- **Destructure** at the top of the scope instead of indexing or repeating a
-  property chain: `const [first] = arr`, `const { id, name } = user`.
+- **Destructure** at the top of the scope instead of repeating a property
+  chain.
 
 GOOD: one blank line between phases.
 

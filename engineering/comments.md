@@ -25,3 +25,5 @@ The comment lint runs only on JS and TS. Elsewhere, hold these by hand:
 - Explain the code in front of you, not another file, caller or module.
 - Leave out values that go stale: a constant's value, timings, pass counts.
 - A known fix is a task: apply it, or file an issue and reference it.
+- Separate code sections with a blank line or a plain comment, not an ASCII-art
+  rule such as `# ---- [Title] ----`.

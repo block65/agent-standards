@@ -1,7 +1,7 @@
 # GitHub Issue Authoring
 
-An issue states a **problem** for the developer who picks it up; the **fix is
-decided in triage**. Follow [Writing (Base)](../writing/base.md) in the body and
+An issue states a problem for the developer who picks it up; the fix is decided
+in triage. Follow [Writing (Base)](../writing/base.md) in the body and
 in comments.
 
 Project specifics (target repo, issue types, label vocabulary, attachment

@@ -1,6 +1,6 @@
 ---
 name: diff-check
-description: "Rates the comments a diff adds against the code they claim to explain, flags prose that narrates code the same change deleted, and catches a deleted comment that carried a reason. Use when the user says 'check my comments', 'rate these comments', 'are these comments any good', 'check the diff', 'diff check', 'did I narrate', 'review my changes before I commit', 'check what I just wrote', or asks whether a comment earns its place. Also use before reporting a change complete, and when the user complains about comment spam, JSDoc blocks on internal code, or comments explaining code that is no longer there. Pass file paths as args to rate the comments already in those files instead of a diff."
+description: "Rates the comments a diff adds against the code they claim to explain, flags prose that narrates code the same change deleted, and catches a deleted comment that carried a reason. Use when the user says 'check my comments', 'rate these comments', 'are these comments any good', 'check the diff', 'diff check', 'did I narrate', 'review my changes before I commit', 'check what I just wrote', or asks whether a comment earns its place. Also use when the user complains about comment spam, JSDoc blocks on internal code, or comments explaining code that is no longer there. Pass file paths as args to rate the comments already in those files instead of a diff."
 allowed-tools: Bash(*/diff_check.py *), Read, Edit
 ---
 

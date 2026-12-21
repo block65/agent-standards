@@ -8,20 +8,15 @@ except before uploading media (see "Attaching files").
 
 Read and follow the issue standard, `workflow/github-issues.md` under
 `${CLAUDE_PLUGIN_ROOT}` (or `agent-standards/` in a consuming repo), before
-writing. It covers the body: fields, badge
-row, provenance tags, what goes in a comment instead, and the register. The
-register is the part that slips: write each sentence positively, about a thing
-the reader can observe, in words the product already uses. When a finding
-changes, edit the body to what is true now.
+writing.
 
 ## Project configuration
 
 Read the consuming project's `## GitHub Issues` block (in `AGENTS.md` or
 `CLAUDE.md`) for the repo, the issue types (set with `--type`, never as a
 label), the `area/*` labels, and an optional upload command that prints a
-public URL. With no block, ask the user for the repo, use `Bug`/`Feature`/`Task`,
-and transcribe media instead of uploading. The badge row marks an agent-filed
-issue; apply no AI-filed label.
+public URL. With no block, ask the user for the repo, use
+`Bug`/`Feature`/`Task`, and transcribe media instead of uploading.
 
 ## How much to investigate
 
@@ -44,12 +39,8 @@ one line and file anyway.
 
 ## Create
 
-1. Write the title as the standard's "Title" section says, in the shape for
-   its type: a bug by what the user experiences and what triggers it, a
-   feature or task as an imperative, with no area prefix, no mechanism and no
-   fix. Then the body: badge row, then the fields for its type (bug, feature
-   for a capability gap, task for a chore or tooling), steps tagged with their
-   provenance.
+1. Write the title and body as the standard says, typed as a bug, a feature
+   for a capability gap, or a task for a chore or tooling.
 2. Create it. If a configured label does not exist in the repo, drop it and
    name it in the output; create no labels, and let no missing label or type
    block the create.
@@ -74,10 +65,6 @@ Fetch current state first:
 gh issue view <n> --repo "$REPO" --json number,title,body,labels,issueType,state
 ```
 
-Before adding anything, check whether it changes what "done" means for the
-issue. If it does, file a new linked issue instead (the standard's "One job per
-issue").
-
 Comment for new information (a follow-up, extra evidence, a repro
 confirmation). Edit the body only to correct or upgrade what is there or to
 insert media, and keep every human's words.
@@ -85,14 +72,12 @@ insert media, and keep every human's words.
 - **Edit the body**: `gh issue edit <n> --body` replaces the whole body. Modify
   the fetched copy, re-fetch immediately before the edit, and if it changed,
   stop and report instead of overwriting.
-- **Upgrade provenance**: when an inferred repro is confirmed, swap the
-  `repro: inferred` badge for `repro: user-reported` and the steps tag for
-  `Reported by user:`.
+- **Upgrade provenance**: when an inferred repro is confirmed, swap the badge
+  and the steps tag as the standard's Badges section says.
 - **Relabel / retype**: `gh issue edit <n> --repo "$REPO"` with
   `--add-label`, `--remove-label` or `--type`.
-- **Close / reopen**: an issue is resolved when its fix reaches the default
-  branch, not when it is deployed. A resolving commit closes it via
-  `Closes #N`. Close by hand only without one (duplicate, won't-fix, fixed
+- **Close / reopen**: a resolving commit closes the issue via `Closes #N`.
+  Close by hand only without one (duplicate, won't-fix, fixed
   elsewhere, or a fix already on the default branch):
   `gh issue close <n> --repo "$REPO" --reason completed` (or `not planned`);
   `gh issue reopen <n> --repo "$REPO"`.

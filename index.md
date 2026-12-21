@@ -21,7 +21,7 @@ standards win.
   READMEs, comments longer than a line). Prerequisite of the next three.
 - [Technical Docs](writing/technical.md): documentation and support content.
 - [Marketing & Copy](writing/marketing.md): user-facing product copy.
-- [Decision Records](writing/adr.md): writing or updating an ADR.
+- [Decision Records](writing/adr.md): reading, writing or updating an ADR.
 - [Testing](engineering/testing.md): writing or reviewing any test.
   Prerequisite of the next two.
 - [Vitest](engineering/vitest.md): unit and integration tests in TypeScript.
