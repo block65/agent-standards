@@ -52,7 +52,9 @@
   predicates. Grep the toolkit before writing one. Domain logic stays local.
 - **Write the generic form when the logic allows one.** A function that maps,
   groups or transforms without depending on the domain type becomes a generic
-  in the toolkit (`mapObject<T, U>`), and the caller passes the domain parts.
+  in the toolkit (`mapObject<T, U>`), and the caller passes the value or the
+  field it means. See
+  [Generic functions](../engineering/narrowing.md#generic-functions).
 
 ## Error Handling
 

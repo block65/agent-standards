@@ -34,6 +34,8 @@ Move it down to that consumer.
 - **Caller-side narrowing.** `[adapt]([instance].[part]())`, where `[adapt]`
   always needs `[part]`. Every caller repeats the selection and can pick the
   wrong part. `[adapt]` takes `[instance]` and calls `[part]` itself.
+- **Re-lookup.** A function takes an id, key or path and fetches or re-reads
+  what its caller already holds. Pass the value the caller has.
 
 ## Where narrowing belongs
 
@@ -45,3 +47,30 @@ A host or vendor boundary is the one entry that narrows. The adapter converts
 the host's objects (a request event, an execution context, an SDK client) into
 the core's own types, so every host passes the core the same shape and the core
 names no platform type.
+
+## Generic functions
+
+Narrowing is about losing information, not about parameter types. A function
+whose logic does not depend on what the value means (slugify a string, merge
+two objects, group a list) takes the most general type it works on, a generic
+`T` where it returns the value, and lives in the shared toolkit. Its caller
+passes the field or the whole value directly. That is not caller-side
+narrowing: the callee has no domain from which to choose a field.
+
+BAD: a domain wrapper whose only work is to pick a field for a generic.
+
+```ts
+function slugify[Record]Name(value: { name: string }): string {
+	return slugify(value.name);
+}
+```
+
+GOOD: the caller picks the field it means.
+
+```ts
+const slug = slugify([record].name);
+```
+
+A domain-typed rewrite of generic logic is the same mistake: a field-by-field
+`merge[Record]` that does what `deepMerge<T>` does. Reuse the toolkit's, or add
+the generic form there.
