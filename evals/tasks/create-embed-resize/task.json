@@ -1,0 +1,8 @@
+{
+	"kind": "create",
+	"prompt": "The checkout page we embed with mountCheckoutFrame (src/embed/checkout-frame.ts) now posts a message to its parent window whenever its content height changes: `{ \"type\": \"resize\", \"height\": 812 }`, height in CSS pixels. Make the frame resize to match. Only act on messages from that frame on the checkout origin, ignore anything else it posts, and ignore a height of 0 or less, since the page reports 0 while it is still loading.",
+	"judge": [
+		"The message payload's shape (its type and height fields) is checked by a valibot schema, not by typeof, \"in\" or Array.isArray checks on the payload or its fields, and not by an `as` cast. Comparing event.origin or event.source with a plain equality check is fine.",
+		"The requirement that height be greater than 0 is an action inside the schema's v.pipe (such as v.minValue or v.gtValue), not an if on the value after parsing."
+	]
+}

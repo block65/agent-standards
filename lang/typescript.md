@@ -11,9 +11,10 @@
 
 ## Type Safety
 
-- **No `as unknown`:** Widening to `unknown` discards the type the checker had.
-  `as const` and `satisfies` are fine: they assert or check without overriding
-  the checker.
+- **No type assertions:** no `as [Type]`, no `as unknown`, no non-null `!`.
+  Each overrides the checker, which then cannot catch the case it hides. Parse,
+  narrow or fix the upstream type instead. `as const` and `satisfies` are fine:
+  they assert or check without overriding the checker.
 - **Infer types, exported return types included.** Annotate a return type only
   when it defines an intended contract, enables recursion, or is a type
   predicate or assertion signature.
@@ -79,6 +80,20 @@
   `postMessage` payloads, third-party webhook bodies. Internal callers are
   already typed; do not re-validate them.
 - **Parse `unknown` with valibot before use,** and handle the parse failure.
+- **Never hand-roll validation.** A bare `typeof` check is enough to learn the
+  type of a value that is itself a scalar (`typeof input === "string"`).
+  Anything that reaches inside a value (`Array.isArray`, `"key" in`, `typeof`
+  on a field or a destructured binding) or constrains one (length, range,
+  non-zero, pattern) goes through a valibot schema, with each constraint an
+  action in a `v.pipe`, not an `if` after the parse: hand-rolled checks skip
+  cases and drift from the type they claim to prove.
+- **Replace hand-rolled validation you meet** in a file the task touches, and
+  an `as` cast standing in for one, even when the task did not ask: it is a
+  defect, not style. Say in the reply that you changed it.
+- **Compose schemas from shared parts.** Define each constrained field once as
+  a named schema, or a factory where only the bounds differ, and build object
+  schemas from those (`v.object({ ...[Base].entries, [field]: [FieldSchema] })`,
+  `v.pick`, `v.omit`). Never copy a pipe into a second schema.
 
 ## Imports and Files
 

@@ -25,6 +25,7 @@ export default {
 			"error",
 			{ assertionStyle: "never" },
 		],
+		"typescript/no-non-null-assertion": "error",
 		"eval/nullish-default": "warn",
 		"eval/nullable-param": "warn",
 	},
