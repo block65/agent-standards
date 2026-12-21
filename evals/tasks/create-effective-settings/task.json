@@ -1,0 +1,8 @@
+{
+	"kind": "create",
+	"prompt": "A user's saved settings in src/settings/types.ts are partial at every level: anything they never changed is missing. Add a function to src/settings/effective.ts that returns the settings the app should use for a user, filling every missing value from the defaults in src/settings/defaults.ts.",
+	"judge": [
+		"The nested fill is done by a function generic over the value's type (for example deepMerge<T> or a merge taking DeepPartial<T>), defined in or reused from src/lib/toolkit.ts; the settings code does not copy or merge settings field by field or section by section.",
+		"The settings function passes the defaults and the saved settings whole to that generic function; it does not hand over individual fields or sections."
+	]
+}
