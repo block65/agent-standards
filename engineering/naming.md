@@ -7,15 +7,13 @@ own conventions on top.
   database hides its side effects from every caller; name the whole job, or
   split the function. A name that says both what the function does and what it
   returns is correct.
-- **Take the name from the body.** Read the body and write one sentence for what
-  it does to what: "it merges [Partial] into [Base] and returns the result".
-  Take the verb and its object from that sentence, verb first:
-  `[verb][Object]`.
-- **Read the name back before keeping it.** `[verb][Object]` claims "it
-  [verb]s the [object]". Check both halves against the body: the verb is the
-  main thing the body does, and the object is what it does it to. A bare
-  `[verb]` whose object the parameters do not make plain fails, and so does a
-  name whose words swap roles: `[verb][Noun]` for a function that [noun]s a
+- **Take the name from the body.** Read the body, say in one sentence what it
+  does, and build the name from that sentence's words.
+- **Read the name back before keeping it.** A name is a claim about the body:
+  check each word against it. Where the name is a verb, ask what it acts on and
+  find the answer in the body; a verb whose object neither the name nor the
+  parameters make plain fails. So does a name whose words read in a role other
+  than the one meant, such as `[verb][Noun]` for a function that [noun]s a
   [verb].
 - **Plain technical words:** Name things with the standard technical English a
   reader already knows (`get`, `list`, `create`, `merge`, `parse`, `count`),
