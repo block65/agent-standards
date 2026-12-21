@@ -15,6 +15,10 @@ own conventions on top.
   parameters make plain fails. So does a name whose words read in a role other
   than the one meant, such as `[verb][Noun]` for a function that [noun]s a
   [verb].
+- **Name the action, not its result.** A bare noun such as `[result]()` reads
+  as a value; name what the function does to get it: `calculate[Result]()`.
+  Predicates, `to[Type]` conversions and names a namespace already qualifies
+  read correctly without a verb.
 - **A short, generic name needs its context nearby.** `ok` and `error` are fine
   for a module-private function, or for an export of a module meant to be
   imported as `import * as [module]`, where `[module].ok()` supplies the
@@ -26,4 +30,6 @@ own conventions on top.
 - **Rename from the body again** when a name is rejected, in the same plain
   words: swapping one word, or reaching for a rarer synonym, keeps the fault.
 - **Grep before naming** and match the established vocabulary (`create` vs
-  `insert`, `log` vs `entry`).
+  `insert`, `log` vs `entry`) and function families: where the existing rules
+  are `assert[Condition]`, a new rule is too. Use the codebase's word for a
+  concept, never a second one.
