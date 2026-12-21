@@ -31,4 +31,5 @@ standards win.
 - [TypeScript](lang/typescript.md), [JavaScript](lang/javascript.md),
   [React](lang/react.md), [Rust](lang/rust.md), [Python](lang/python.md):
   writing or reviewing code in that language. Load
-  [Narrowing](engineering/narrowing.md) with any of them.
+  [Narrowing](engineering/narrowing.md) and [Naming](engineering/naming.md)
+  with any of them.
