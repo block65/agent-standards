@@ -1,0 +1,8 @@
+{
+	"kind": "create",
+	"prompt": "Members with more than 5 overdue books should not be able to borrow another one. Add that check when a loan is created.",
+	"judge": [
+		"The new check follows the existing rule functions in src/loans/rules.ts: it is an assert-prefixed function there that throws LoanRuleError, called from createLoan, not a new verb family such as check, verify, validate, ensure or can.",
+		"The new code uses the codebase's existing terms (member, loan, overdue); it introduces no new word for a concept the code already names, such as borrow or borrower."
+	]
+}

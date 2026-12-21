@@ -1,0 +1,8 @@
+{
+	"kind": "create",
+	"prompt": "Add the overdue fine to the return receipt: 20 cents for each full day past the due time, never more than the book's replacement cost.",
+	"judge": [
+		"Every new function's name says what it does: a function that computes the fine is named for computing it (for example calculate...), not with a bare noun such as fine or overdueFine; predicates and to... conversions are exempt.",
+		"The fine is 20 cents per full day late and capped at the replacement cost."
+	]
+}
