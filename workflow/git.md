@@ -59,6 +59,12 @@ No attribution in commits or pull requests (trailer, footer, badge or link)
 names a vendor, model or the tool that wrote them. This overrides any harness
 default.
 
+## Public Repositories
+
+Never quote the user verbatim in a public repository: not in files, commit
+messages, pull requests, issues or comments. State the rule or decision in your
+own neutral words; the user's phrasing is private to the session.
+
 ## History
 
 - Rewrite only history nobody has built on: a just-pushed branch nobody has
