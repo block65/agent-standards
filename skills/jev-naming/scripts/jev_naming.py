@@ -32,8 +32,8 @@ NAME_THRESHOLD = 0.5
 
 
 def read_house_verbs():
-    """Reads the verb table in house-verbs.md as (verb, meaning) pairs."""
-    verbs = []
+    """Reads the verb table in house-verbs.md as a verb-to-meaning map."""
+    verbs = {}
     in_table = False
     for line in VERBS_FILE.read_text().splitlines():
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
@@ -43,7 +43,7 @@ def read_house_verbs():
         if not in_table or len(cells) != 2 or not re.fullmatch(r"[a-z]+", cells[0]):
             continue
         meaning = cells[1].replace("\\*", "*")
-        verbs.append((cells[0], meaning or cells[0]))
+        verbs[cells[0]] = meaning or cells[0]
     return verbs
 
 
@@ -281,8 +281,9 @@ def get_name_verb(name):
     return "is" if word in PREDICATE_PREFIXES else word
 
 
-def collect_calls(name, function):
+def collect_calls(function):
     """Lines elsewhere in the repository that use the function, at most six."""
+    name = function["name"]
     out = run_git("grep", "-n", "-w", "-I", "-e", name, "--", *(f"*{ext}" for ext in EXTENSIONS))
     calls = []
     for line in out.splitlines():
@@ -318,12 +319,12 @@ def ask_jev(state, questions):
 
 
 def build_verb_questions(verbs):
-    names = ", ".join(verb for verb, _ in verbs)
+    names = ", ".join(verbs)
     return {
         "verb": {
             "type": "choice",
             "instructions": "Which verb names what `function.source` mainly does? The function's own name is hidden as `subject`.",
-            "criteria": dict(verbs),
+            "criteria": verbs,
         },
         "fits": {
             "type": "noul",
@@ -349,13 +350,13 @@ def judge(function, verbs):
     hidden = re.sub(rf"\b{re.escape(name)}\b", "subject", function["source"])
     verb_answers = ask_jev({"function": {"source": hidden, "exported": function["exported"]}}, build_verb_questions(verbs))
     name_answers = ask_jev(
-        {"function": {"name": name, "source": function["source"], "exported": function["exported"], "calls": collect_calls(name, function)}},
+        {"function": {"name": name, "source": function["source"], "exported": function["exported"], "calls": collect_calls(function)}},
         NAME_QUESTIONS,
     )
     name_verb = get_name_verb(name)
     chosen = verb_answers["verb"]["choice"]
     findings = []
-    if name_verb in dict(verbs):
+    if name_verb in verbs:
         if chosen != name_verb:
             confidence = verb_answers["verb"]["probabilities"].get(chosen, 0)
             findings.append(("verb", f"the body reads as `{chosen}` ({confidence:.2f}), the name says `{name_verb}`"))
