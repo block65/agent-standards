@@ -1,6 +1,6 @@
 {
 	"name": "block65-tools",
-	"description": "Shared standards and skills for AI assisted Block65 projects",
+	"description": "Skills and hooks for Block65 software development. The standards themselves load through each project's AGENTS.md",
 	"version": "0.26.0",
 	"author": {
 		"name": "Block65"

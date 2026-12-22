@@ -19,6 +19,19 @@ file to maintain:
 @AGENTS.md
 ```
 
+## Plugin
+
+The submodule supplies the standards only. The skills and hooks ship as the
+`block65-tools` Claude Code plugin, which is installed once per machine and
+applies to every project:
+
+```text
+/plugin install block65-tools --marketplace block65/agent-standards
+```
+
+The plugin does not load the standards into a session. That still takes the
+submodule and the `AGENTS.md` lines below.
+
 ## Example
 
 For a rust crate, in your project's `AGENTS.md`:
