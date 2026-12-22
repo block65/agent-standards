@@ -65,6 +65,13 @@ Never quote the user verbatim in a public repository: not in files, commit
 messages, pull requests, issues or comments. State the rule or decision in your
 own neutral words; the user's phrasing is private to the session.
 
+Never name a private project, repository, client or codename in a public
+repository. This covers the places above, branch and tag names, and naming one
+as the source of a change: a deleted branch stays in the activity log, and a
+force-push leaves the old commit readable by its SHA. State the change on its
+own terms. Before each push or post, check the repository's visibility and read
+the branch name, every outgoing commit message and the diff for such names.
+
 ## History
 
 - Rewrite only history nobody has built on: a just-pushed branch nobody has
