@@ -1,8 +1,0 @@
----
-name: trigger-soooo-not-explain
-tags: [trigger]
-max_turns: 3
-allowed_tools: [Read, Glob, Grep, Skill]
----
-
-What does the word idempotent mean?
