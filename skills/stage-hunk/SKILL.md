@@ -26,9 +26,10 @@ expands empty, stop and report back.
 The whole flow is two Bash calls, list then stage. Substitute the file path
 inline: no shell variables, no echo, no probing, no per-hunk calls.
 
-1. List the hunks (add `--staged` when unstaging):
+1. List the hunks; when unstaging, `--staged` goes between the mode and the file:
    ```
    ${CLAUDE_PLUGIN_ROOT}/skills/stage-hunk/scripts/stage_hunk.py --list-hunks <file>
+   ${CLAUDE_PLUGIN_ROOT}/skills/stage-hunk/scripts/stage_hunk.py --list-hunks --staged <file>
    ```
 2. Convert the description into the listed indices; the script accepts only
    indices and ranges (`3`, `3-5`). Pass every index in one call:
@@ -39,7 +40,8 @@ inline: no shell variables, no echo, no probing, no per-hunk calls.
 3. Report what was staged or unstaged.
 
 When the description names part of a hunk, use the line-addressed pair instead,
-with the same two-call budget; `--staged` and `--unstage` work the same:
+with the same two-call budget. When unstaging, use `--list-lines --staged <file>`
+and `--unstage --lines <file>`:
 
 ```
 ${CLAUDE_PLUGIN_ROOT}/skills/stage-hunk/scripts/stage_hunk.py --list-lines <file>

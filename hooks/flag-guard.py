@@ -37,6 +37,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CHECK = os.path.join(HERE, "..", "skills", "diff-check", "scripts", "diff_check.py")
+COMMENT_STANDARD = os.path.normpath(os.path.join(HERE, "..", "engineering", "comments.md"))
 
 # A block that lists everything is the essay this repo also bans.
 MAX_REPORTED = 12
@@ -55,7 +56,7 @@ ADVICE = (
 )
 
 JUDGE_ADVICE = (
-    "Nothing here blocks you. Rate each against engineering/comments.md while you "
+    f"Nothing here blocks you. Rate each against {COMMENT_STANDARD} while you "
     "still have the code in hand: a comment earns its place only by carrying what the "
     "code cannot. Cut it to the sentence that does, or delete it."
 )
