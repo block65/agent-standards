@@ -67,11 +67,33 @@ const assistantEventSchema = v.object({
 	message: v.object({ content: v.array(v.unknown()) }),
 });
 
-const judgeReplySchema = v.object({ result: v.string() });
-
 const verdictsSchema = v.array(
 	v.object({ pass: v.boolean(), reason: v.string() }),
 );
+
+const judgeReplySchema = v.object({
+	structured_output: v.object({ verdicts: verdictsSchema }),
+});
+
+const judgeOutputSchema = {
+	type: "object",
+	properties: {
+		verdicts: {
+			type: "array",
+			items: {
+				type: "object",
+				properties: {
+					pass: { type: "boolean" },
+					reason: { type: "string" },
+				},
+				required: ["pass", "reason"],
+				additionalProperties: false,
+			},
+		},
+	},
+	required: ["verdicts"],
+	additionalProperties: false,
+};
 
 const diagnosticSchema = v.object({
 	file: v.string(),
@@ -349,21 +371,23 @@ async function judge(task: Task, dir: string) {
 				`Project files after the change:\n${context}`,
 				`Criteria:\n${numbered}`,
 				`Diff:\n\`\`\`diff\n${diff}\n\`\`\``,
-				'Reply with only a JSON array, one object per criterion in order: {"pass": boolean, "reason": "one sentence"}.',
+				"Give one verdict per criterion, in order, each with a one-sentence reason.",
 			].join("\n\n"),
 			...isolation,
 			"--tools",
 			"",
 			"--output-format",
 			"json",
+			"--json-schema",
+			JSON.stringify(judgeOutputSchema),
 			...modelArgs,
 		],
 		{ cwd: evals, timeout: 5 * 60_000 },
 	);
-	const text = v.parse(judgeReplySchema, JSON.parse(stdout)).result;
+	const reply = v.parse(judgeReplySchema, JSON.parse(stdout));
 	const verdicts = v.parse(
 		v.pipe(verdictsSchema, v.length(criteria.length)),
-		JSON.parse(text.slice(text.indexOf("["), text.lastIndexOf("]") + 1)),
+		reply.structured_output.verdicts,
 	);
 
 	return criteria.map((criterion, i): Verdict => {
