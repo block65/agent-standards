@@ -15,10 +15,12 @@ just fmt                              # oxfmt, markdown included
 skills/stage-hunk/tests/run-tests.sh  # stage-hunk script evals
 skills/diff-check/tests/run-tests.sh  # diff-check script evals
 just eval                             # agents with vs without the standards; costs usage
+just eval-skills                      # whether each skill fires when it should; costs usage
 ```
 
-`just eval` runs each task in `evals/tasks/` headless, once bare and once with
-the standards mounted, and scores the code with lint, tsc and a model judge.
+`just eval` runs each task in `evals/tasks/` headless, three times bare and three
+times with the standards mounted (`--runs` changes the count), and scores the
+code with lint, tsc and a model judge.
 Add a task when a review keeps catching the same mistake. Its prompt must not
 name the rule it tests.
 
