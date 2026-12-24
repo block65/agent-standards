@@ -36,8 +36,8 @@ import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CHECK = os.path.join(HERE, "..", "skills", "diff-check", "scripts", "diff_check.py")
-COMMENT_STANDARD = os.path.normpath(os.path.join(HERE, "..", "engineering", "comments.md"))
+CHECK = os.path.join(HERE, "diff_check.py")
+COMMENT_STANDARD = os.path.normpath(os.path.join(HERE, "..", "..", "..", "engineering", "comments.md"))
 
 # A block that lists everything is the essay this repo also bans.
 MAX_REPORTED = 12

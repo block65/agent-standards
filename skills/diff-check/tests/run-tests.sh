@@ -126,7 +126,7 @@ EOF
   [[ $("$CHECK" --json) == "[]" ]] || return 1
 }
 
-GUARD="$SCRIPT_DIR/../../hooks/flag-guard.py"
+GUARD="$SCRIPT_DIR/scripts/flag_guard.py"
 
 # The Stop hook is the control the written rules were not. It must block once on a
 # flag, then let the turn end, so an agent that disputes a finding is not trapped.

@@ -7,7 +7,7 @@
 				"hooks": [
 					{
 						"type": "command",
-						"command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/flag-guard.py"
+						"command": "\"${CLAUDE_PLUGIN_ROOT}\"/skills/diff-check/scripts/flag_guard.py"
 					}
 				]
 			}
@@ -17,7 +17,7 @@
 				"hooks": [
 					{
 						"type": "command",
-						"command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/flag-guard.py"
+						"command": "\"${CLAUDE_PLUGIN_ROOT}\"/skills/diff-check/scripts/flag_guard.py"
 					}
 				]
 			}
