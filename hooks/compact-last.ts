@@ -1,4 +1,5 @@
 import type { On, SessionMessage } from "claude-code";
+import { fence } from "./fence.ts";
 
 // `/compact last [lines]` trims the conversation to its first prompt and its last lines, with no
 // model call. Any other /compact reaches the engine's own summary untouched
@@ -21,12 +22,6 @@ function transcript(messages: readonly SessionMessage[]) {
 				!(message.role === "user" && HARNESS_TAG.test(message.text)),
 		)
 		.map((message) => `## ${message.role}\n${message.text}\n`);
-}
-
-function fence(tag: string, text: string) {
-	const inner = text.replaceAll(new RegExp(`</?${tag}\\b[^>]*>`, "gi"), "");
-
-	return `<${tag}>\n${inner}\n</${tag}>`;
 }
 
 const EARLIER =
