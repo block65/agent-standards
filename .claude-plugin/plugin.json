@@ -1,7 +1,7 @@
 {
 	"name": "block65-tools",
 	"description": "Skills and hooks for Block65 software development. The standards themselves load through each project's AGENTS.md",
-	"version": "0.27.0",
+	"version": "0.27.1",
 	"author": {
 		"name": "Block65"
 	}

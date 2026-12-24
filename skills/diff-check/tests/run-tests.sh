@@ -126,7 +126,7 @@ EOF
   [[ $("$CHECK" --json) == "[]" ]] || return 1
 }
 
-GUARD="$SCRIPT_DIR/scripts/flag_guard.py"
+HOOK="$SCRIPT_DIR/scripts/diff_check_hook.py"
 
 # The Stop hook is the control the written rules were not. It must block once on a
 # flag, then let the turn end, so an agent that disputes a finding is not trapped.
@@ -140,10 +140,10 @@ export function ingest(rows: string[]) {
 EOF
   local sid="eval-$$" payload first second
   # Stop attributes only to files this session edited, which PostToolUse records.
-  echo "{\"hook_event_name\":\"PostToolUse\",\"cwd\":\"$PWD\",\"session_id\":\"$sid\",\"tool_input\":{\"file_path\":\"$PWD/src/ingest.ts\"}}" | python3 "$GUARD" > /dev/null
+  echo "{\"hook_event_name\":\"PostToolUse\",\"cwd\":\"$PWD\",\"session_id\":\"$sid\",\"tool_input\":{\"file_path\":\"$PWD/src/ingest.ts\"}}" | python3 "$HOOK" > /dev/null
   payload="{\"hook_event_name\":\"Stop\",\"cwd\":\"$PWD\",\"session_id\":\"$sid\"}"
-  first=$(echo "$payload" | python3 "$GUARD")
-  second=$(echo "$payload" | python3 "$GUARD")
+  first=$(echo "$payload" | python3 "$HOOK")
+  second=$(echo "$payload" | python3 "$HOOK")
   echo "$first" | grep -q '"decision": "block"' || return 1
   echo "$second" | grep -q '"decision": "block"' && return 1
   echo "$second" | grep -q 'additionalContext' || return 1
@@ -153,9 +153,9 @@ EOF
 # that ignores it ends the session dead, which is what happened on first use.
 eval_hook_respects_stop_hook_active() {
   local sid="active-$$"
-  echo "{\"hook_event_name\":\"PostToolUse\",\"cwd\":\"$PWD\",\"session_id\":\"$sid\",\"tool_input\":{\"file_path\":\"$PWD/src/ingest.ts\"}}" | python3 "$GUARD" > /dev/null
+  echo "{\"hook_event_name\":\"PostToolUse\",\"cwd\":\"$PWD\",\"session_id\":\"$sid\",\"tool_input\":{\"file_path\":\"$PWD/src/ingest.ts\"}}" | python3 "$HOOK" > /dev/null
   local out
-  out=$(echo "{\"hook_event_name\":\"Stop\",\"cwd\":\"$PWD\",\"session_id\":\"$sid\",\"stop_hook_active\":true}" | python3 "$GUARD")
+  out=$(echo "{\"hook_event_name\":\"Stop\",\"cwd\":\"$PWD\",\"session_id\":\"$sid\",\"stop_hook_active\":true}" | python3 "$HOOK")
   [[ -z "$out" ]] || return 1
 }
 
@@ -163,7 +163,7 @@ eval_hook_respects_stop_hook_active() {
 # nobody edited must never stop the turn.
 eval_hook_ignores_untouched_files() {
   local out
-  out=$(echo "{\"hook_event_name\":\"Stop\",\"cwd\":\"$PWD\",\"session_id\":\"untouched-$$\"}" | python3 "$GUARD")
+  out=$(echo "{\"hook_event_name\":\"Stop\",\"cwd\":\"$PWD\",\"session_id\":\"untouched-$$\"}" | python3 "$HOOK")
   [[ -z "$out" ]] || return 1
 }
 
@@ -178,9 +178,9 @@ export function ingest(rows: string[]) {
 }
 EOF
   local sid="outside-$$" out
-  out=$(echo "{\"hook_event_name\":\"PostToolUse\",\"cwd\":\"$PWD\",\"session_id\":\"$sid\",\"tool_input\":{\"file_path\":\"/tmp/elsewhere-$$.ts\"}}" | python3 "$GUARD")
+  out=$(echo "{\"hook_event_name\":\"PostToolUse\",\"cwd\":\"$PWD\",\"session_id\":\"$sid\",\"tool_input\":{\"file_path\":\"/tmp/elsewhere-$$.ts\"}}" | python3 "$HOOK")
   [[ -z "$out" ]] || return 1
-  out=$(echo "{\"hook_event_name\":\"Stop\",\"cwd\":\"$PWD\",\"session_id\":\"$sid\"}" | python3 "$GUARD")
+  out=$(echo "{\"hook_event_name\":\"Stop\",\"cwd\":\"$PWD\",\"session_id\":\"$sid\"}" | python3 "$HOOK")
   [[ -z "$out" ]] || return 1
 }
 
@@ -225,15 +225,15 @@ export function liveQuery(name?: string) {
 }
 EOF
   local out
-  out=$(echo "{\"hook_event_name\":\"Stop\",\"cwd\":\"$PWD\",\"session_id\":\"judge-$$\"}" | python3 "$GUARD")
+  out=$(echo "{\"hook_event_name\":\"Stop\",\"cwd\":\"$PWD\",\"session_id\":\"judge-$$\"}" | python3 "$HOOK")
   [[ -z "$out" ]] || return 1
 }
 
 # A check that breaks the session is worse than no check.
 eval_hook_never_errors() {
-  echo 'not json' | python3 "$GUARD" > /dev/null 2>&1 || return 1
-  echo '{"hook_event_name":"Stop","cwd":"/nonexistent"}' | python3 "$GUARD" > /dev/null 2>&1 || return 1
-  [[ -z $(echo "{\"hook_event_name\":\"Stop\",\"cwd\":\"$PWD\"}" | python3 "$GUARD") ]] || return 1
+  echo 'not json' | python3 "$HOOK" > /dev/null 2>&1 || return 1
+  echo '{"hook_event_name":"Stop","cwd":"/nonexistent"}' | python3 "$HOOK" > /dev/null 2>&1 || return 1
+  [[ -z $(echo "{\"hook_event_name\":\"Stop\",\"cwd\":\"$PWD\"}" | python3 "$HOOK") ]] || return 1
 }
 
 # Generated output announces itself in a header and sits in an ordinary source
@@ -361,11 +361,11 @@ export function liveQuery(name: string) {
 }
 EOF
   local sid="report-$$" out
-  out=$(echo "{\"hook_event_name\":\"PostToolUse\",\"cwd\":\"$PWD\",\"session_id\":\"$sid\",\"tool_input\":{\"file_path\":\"$PWD/src/store.ts\"}}" | python3 "$GUARD")
+  out=$(echo "{\"hook_event_name\":\"PostToolUse\",\"cwd\":\"$PWD\",\"session_id\":\"$sid\",\"tool_input\":{\"file_path\":\"$PWD/src/store.ts\"}}" | python3 "$HOOK")
   echo "$out" | grep -q 'to rate, not blocking' || return 1
   echo "$out" | grep -q '"decision": "block"' && return 1
   # Stop is the blocking event and must stay flags-only.
-  out=$(echo "{\"hook_event_name\":\"Stop\",\"cwd\":\"$PWD\",\"session_id\":\"$sid\"}" | python3 "$GUARD")
+  out=$(echo "{\"hook_event_name\":\"Stop\",\"cwd\":\"$PWD\",\"session_id\":\"$sid\"}" | python3 "$HOOK")
   [[ -z "$out" ]] || return 1
 }
 
@@ -379,7 +379,7 @@ export function liveQuery(name: string) {
 }
 EOF
   local out
-  out=$(echo "{\"hook_event_name\":\"PostToolUse\",\"cwd\":\"$PWD\",\"session_id\":\"short-$$\",\"tool_input\":{\"file_path\":\"$PWD/src/store.ts\"}}" | python3 "$GUARD")
+  out=$(echo "{\"hook_event_name\":\"PostToolUse\",\"cwd\":\"$PWD\",\"session_id\":\"short-$$\",\"tool_input\":{\"file_path\":\"$PWD/src/store.ts\"}}" | python3 "$HOOK")
   [[ -z "$out" ]] || return 1
 }
 
@@ -470,8 +470,8 @@ eval_bracket_filename() {
 # Blocks once from a Stop payload whose cwd is $1, after an edit to $2.
 hook_blocks_in() {
   local cwd="$1" file="$2" sid="where-$$-$RANDOM"
-  echo "{\"hook_event_name\":\"PostToolUse\",\"cwd\":\"$cwd\",\"session_id\":\"$sid\",\"tool_input\":{\"file_path\":\"$file\"}}" | python3 "$GUARD" | grep -q 'flagged' || return 1
-  echo "{\"hook_event_name\":\"Stop\",\"cwd\":\"$cwd\",\"session_id\":\"$sid\"}" | python3 "$GUARD" | grep -q '"decision": "block"' || return 1
+  echo "{\"hook_event_name\":\"PostToolUse\",\"cwd\":\"$cwd\",\"session_id\":\"$sid\",\"tool_input\":{\"file_path\":\"$file\"}}" | python3 "$HOOK" | grep -q 'flagged' || return 1
+  echo "{\"hook_event_name\":\"Stop\",\"cwd\":\"$cwd\",\"session_id\":\"$sid\"}" | python3 "$HOOK" | grep -q '"decision": "block"' || return 1
 }
 
 # A linked worktree has a `.git` file, not a directory.
@@ -496,7 +496,7 @@ eval_hook_in_subdir() {
 # The edited list names files, so it lives in a directory only its owner reads.
 eval_hook_state_private() {
   echo "$FLAGGED" > src/ingest.ts
-  echo "{\"hook_event_name\":\"PostToolUse\",\"cwd\":\"$PWD\",\"session_id\":\"private-$$\",\"tool_input\":{\"file_path\":\"$PWD/src/ingest.ts\"}}" | python3 "$GUARD" > /dev/null
+  echo "{\"hook_event_name\":\"PostToolUse\",\"cwd\":\"$PWD\",\"session_id\":\"private-$$\",\"tool_input\":{\"file_path\":\"$PWD/src/ingest.ts\"}}" | python3 "$HOOK" > /dev/null
   local dir
   dir=$(python3 -c 'import os,tempfile; print(os.path.join(tempfile.gettempdir(), f"diff-check-{os.getuid()}"))')
   [[ -f "$dir/private-$$.edited" ]] || return 1
