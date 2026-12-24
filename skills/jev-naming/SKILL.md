@@ -13,6 +13,7 @@ jev_naming.py                    # working tree and staged, plus untracked files
 jev_naming.py --range <base>...  # a branch, before its pull request
 jev_naming.py src/a.ts src/b.rs  # every function in these files
 jev_naming.py --dry-run          # list the functions it would send, no Jev call
+jev_naming.py --conversions      # only the `conversion` check below, no Jev call
 jev_naming.py --json             # machine-readable
 ```
 
@@ -52,6 +53,10 @@ callers and `house-verbs.md`, then rule on it.
   house verb. A noun for the return value always fails.
 - `name`: Jev doubts the name reads right at its call sites. Check that the
   name covers everything the function does.
+- `conversion`: a Rust function that only turns one of the repository's types
+  into another. Make it the `From` or `TryFrom` impl named in the finding, unless
+  it also fills in values its input does not decide. The script finds these
+  itself, without Jev.
 
 In TypeScript and JavaScript, a function that can return nothing or do nothing
 is prefixed `maybe`; in Rust, `Option` says so. A short pair of result
@@ -59,7 +64,9 @@ constructors such as `ok(data)` and `error(err)` may stay short for readability.
 
 In Rust, also check whether the function should exist under any name:
 
-- One that only converts a value into another type is a `From` or `TryFrom` impl.
+- `conversion` covers one argument of the repository's own types. Where a
+  function converts two arguments that always travel together, they belong in one
+  type, which then has the `From`.
 - A lookup on a tree takes the name a DOM library gives the same lookup.
 
 Report one line per name you would change, `path:line — name → newName — reason

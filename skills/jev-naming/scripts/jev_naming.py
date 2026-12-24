@@ -6,6 +6,7 @@ Usage:
   jev_naming.py --range <base>...  # a branch
   jev_naming.py src/a.ts src/b.rs  # every function in these files
   jev_naming.py --dry-run          # list the functions without calling Jev
+  jev_naming.py --conversions      # only Rust functions that should be From impls, no Jev call
   jev_naming.py --json             # machine-readable
 
 Needs TYPESAFE_API_KEY in the environment.
@@ -13,6 +14,7 @@ Needs TYPESAFE_API_KEY in the environment.
 
 import argparse
 import concurrent.futures
+import functools
 import json
 import os
 import re
@@ -276,6 +278,7 @@ RUST_FUNCTION = re.compile(
     re.M,
 )
 RUST_BLOCK = re.compile(r"^[ \t]*(?:pub(?:\s*\([^)]*\))?\s+)?(?:unsafe\s+)?(?P<kind>impl|trait)\b", re.M)
+RUST_TEST_MODULE = re.compile(r"#\[cfg\(test\)\]\s*(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+\w+\s*(?=\{)")
 RUST_TEST = re.compile(r"#\[(?:\w+::)*test\b[^\]]*\]")
 
 
@@ -342,6 +345,7 @@ def collect_rust_functions(path, text):
     tests and the names Rust fixes."""
     code = blank_out_rust_non_code(text)
     blocks = collect_rust_blocks(code)
+    test_modules = [(match.end(), find_matching(code, match.end(), "{", "}")) for match in RUST_TEST_MODULE.finditer(code)]
     found = []
     enclosing_ends = []
     for match in RUST_FUNCTION.finditer(code):
@@ -357,8 +361,55 @@ def collect_rust_functions(path, text):
         attributes = re.search(r"(?:^[ \t]*#\[[^\n]*\n|^[ \t]*\n)*\Z", code[: match.start()], re.M)
         if match["name"] in RUST_FIXED_NAMES or (around and around[-1]["is_trait_impl"]) or RUST_TEST.search(attributes[0]):
             continue
-        found.append({**build_function(path, text, match, end), "owner": around[-1]["owner"] if around else None})
+        owner = around[-1]["owner"] if around else None
+        is_test_code = "tests" in Path(path).parts or any(start < match.start() < stop for start, stop in test_modules)
+        found.append({**build_function(path, text, match, end), "owner": owner, "is_test_code": is_test_code})
     return found
+
+
+RUST_CONVERSION = re.compile(
+    r"""fn\s+\w+\s*(?:<[^(]*>)?\s*\(\s*
+    (?:mut\s+)?(?P<param>\w+)\s*:\s*(?P<borrow>&\s*(?:'\w+\s+)?)?(?:\w+::)*(?P<source>\w+)(?:<'\w+>)?\s*,?\s*\)
+    \s*->\s*(?P<result>Result<\s*)?(?:\w+::)*(?P<target>\w+)[^{;]*\{\s*
+    (?P<body>.*)\}\s*\Z""",
+    re.X | re.S,
+)
+
+
+@functools.cache
+def read_rust_types():
+    """Names of the structs and enums this repository defines."""
+    out = run_git("grep", "-h", "-I", "-o", "-E", r"(struct|enum) +[A-Za-z0-9_]+", "--", "*.rs")
+    return {line.split()[-1] for line in out.splitlines()}
+
+
+def find_conversion_trait(function):
+    """The trait a free function should implement when all it does is turn one of the
+    repository's types into another, or None. Error types are left out, since a
+    `From` would let `?` apply the conversion anywhere, and so is test code, where
+    such a function fills in fixture values."""
+    if not function["path"].endswith(RUST_EXTENSIONS) or function["owner"] or function["is_test_code"]:
+        return None
+    code = blank_out_rust_non_code(function["source"])
+    match = RUST_CONVERSION.search(code)
+    if not match or re.search(r"\basync\b", code[: match.start()]):
+        return None
+    source, target, body = match["source"], match["target"], match["body"]
+    if source == target or target.endswith("Error") or not {source, target} <= read_rust_types():
+        return None
+    # one expression that maps the value, so nothing is loaded or connected on the way
+    is_mapping = re.match(rf"match\s+\*?{match['param']}\s*\{{|(?:\w+::)*{target}\s*\{{", body)
+    # and it always succeeds: a `From` must not panic
+    can_panic = re.search(r"\b(?:panic|unreachable|todo|unimplemented)!|\.(?:unwrap|expect)\(", body)
+    if not is_mapping or can_panic or ";" in body or "?" in body:
+        return None
+    borrow = "&" if match["borrow"] else ""
+    return f"{'TryFrom' if match['result'] else 'From'}<{borrow}{source}> for {target}"
+
+
+def build_conversion_findings(function):
+    trait = find_conversion_trait(function)
+    return [("conversion", f"reads as a plain conversion; consider `impl {trait}`")] if trait else []
 
 
 def build_function(path, text, match, end):
@@ -477,7 +528,7 @@ def judge_rust(function):
     return {
         **{k: function[k] for k in ("path", "line", "name", "exported", "owner")},
         "name_score": round(score, 2),
-        "findings": build_name_findings(score),
+        "findings": build_conversion_findings(function) + build_name_findings(score),
     }
 
 
@@ -517,6 +568,7 @@ def main():
     parser.add_argument("files", nargs="*")
     parser.add_argument("--range", dest="diff_range")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--conversions", action="store_true")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
 
@@ -552,12 +604,17 @@ def main():
     if not functions:
         print("No changed functions.")
         return
-    if not os.environ.get("TYPESAFE_API_KEY"):
-        raise SystemExit("TYPESAFE_API_KEY is not set")
-
-    verbs = read_house_verbs()
-    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-        results = list(pool.map(lambda function: judge(function, verbs), functions))
+    if args.conversions:
+        results = [
+            {**{k: function.get(k) for k in ("path", "line", "name", "exported", "owner")}, "findings": build_conversion_findings(function)}
+            for function in functions
+        ]
+    else:
+        if not os.environ.get("TYPESAFE_API_KEY"):
+            raise SystemExit("TYPESAFE_API_KEY is not set")
+        verbs = read_house_verbs()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(lambda function: judge(function, verbs), functions))
 
     if args.json:
         print(json.dumps(results, indent=1))
