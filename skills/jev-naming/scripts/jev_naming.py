@@ -523,10 +523,16 @@ def main():
     root = run_git("rev-parse", "--show-toplevel").strip()
     if not root:
         raise SystemExit("not inside a git repository")
+
+    missing = [f for f in args.files if not Path(f).is_file()]
+    if missing:
+        raise SystemExit(f"no such file: {', '.join(missing)}")
+    # Paths are relative to where the caller stands, so resolve them before moving
+    named = [os.path.relpath(Path(f).resolve(), root) for f in args.files]
     os.chdir(root)
 
-    if args.files:
-        targets = {os.path.relpath(Path(f).resolve(), root): None for f in args.files}
+    if named:
+        targets = dict.fromkeys(named)
     else:
         targets = collect_changed_lines(args.diff_range)
 

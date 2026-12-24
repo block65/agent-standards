@@ -104,6 +104,14 @@ EOF
   [[ $(list_names a.ts) == "getName toId" ]]
 }
 
+eval_paths_from_subdirectory() {
+  mkdir -p crate/src && echo 'fn inner() {}' > crate/src/a.rs
+  cd crate || return 1
+  [[ $(list_names src/a.rs) == "inner" ]] || return 1
+  ! "$CHECK" --dry-run src/missing.rs 2> /dev/null
+}
+
+run_test "file paths resolve from a subdirectory, and a missing one fails" eval_paths_from_subdirectory
 run_test "a Rust method carries its type, a nested helper does not" eval_rust_owner
 run_test "Rust trait impls, new and main are left out" eval_rust_fixed_names
 run_test "Rust tests are left out" eval_rust_tests
