@@ -4,7 +4,7 @@
 Usage:
   jev_naming.py                    # working tree and staged, plus untracked files
   jev_naming.py --range <base>...  # a branch
-  jev_naming.py src/a.ts           # every function in these files
+  jev_naming.py src/a.ts src/b.rs  # every function in these files
   jev_naming.py --dry-run          # list the functions without calling Jev
   jev_naming.py --json             # machine-readable
 
@@ -25,7 +25,13 @@ from pathlib import Path
 
 API = "https://api.typesafe.ai/v1/systemone"
 MODEL = "jev-1.14.0"
-EXTENSIONS = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+# On the Rust names checked by hand, 1.14 objected to half as many again
+RUST_MODEL = "jev-1.16.0"
+SCRIPT_EXTENSIONS = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+RUST_EXTENSIONS = (".rs",)
+EXTENSIONS = SCRIPT_EXTENSIONS + RUST_EXTENSIONS
+# Names Rust fixes by convention
+RUST_FIXED_NAMES = {"main", "new"}
 PREDICATE_PREFIXES = {"is", "are", "has", "have", "can", "should", "was", "were", "does", "did", "will", "requires", "matches", "contains"}
 VERBS_FILE = Path(__file__).resolve().parent.parent / "house-verbs.md"
 NAME_THRESHOLD = 0.5
@@ -230,9 +236,13 @@ ASSIGNMENT = re.compile(
 
 
 def collect_functions(path):
+    text = Path(path).read_text()
+    return collect_rust_functions(path, text) if path.endswith(RUST_EXTENSIONS) else collect_script_functions(path, text)
+
+
+def collect_script_functions(path, text):
     """Lists the named functions in a file: declarations, and arrow functions or
     function expressions assigned to a const or let."""
-    text = Path(path).read_text()
     code = blank_out_non_code(text)
     found = []
     for match in DECLARATION.finditer(code):
@@ -251,6 +261,104 @@ def collect_functions(path):
         end = find_matching(code, arrow, "{", "}") if code.startswith("{", arrow) else find_expression_end(code, arrow)
         found.append(build_function(path, text, match, end))
     return sorted(found, key=lambda function: function["line"])
+
+
+RUST_NON_CODE = re.compile(
+    r"""//[^\n]*
+    | \b[bc]?r(?P<hashes>\#*)".*?"(?P=hashes)
+    | "(?:\\.|[^"\\])*"
+    | '(?:\\(?:u\{[^}]*\}|x[0-9a-fA-F]{2}|.)|[^\\'\n])'
+    | /\*""",
+    re.X | re.S,
+)
+RUST_FUNCTION = re.compile(
+    r"^[ \t]*(?P<export>pub(?:\s*\([^)]*\))?\s+)?(?:(?:default|const|async|unsafe|extern(?:\s+\"[^\"]*\")?)\s+)*fn\s+(?P<name>(?:r\#)?\w+)",
+    re.M,
+)
+RUST_BLOCK = re.compile(r"^[ \t]*(?:pub(?:\s*\([^)]*\))?\s+)?(?:unsafe\s+)?(?P<kind>impl|trait)\b", re.M)
+RUST_TEST = re.compile(r"#\[(?:\w+::)*test\b[^\]]*\]")
+
+
+def blank_out_rust_non_code(text):
+    """Replaces strings, character literals and nested comments with spaces, keeping
+    newlines. A lifetime such as `'a` has no closing quote, so it stays."""
+    out = []
+    i = 0
+    while match := RUST_NON_CODE.search(text, i):
+        end = match.end()
+        if match[0] == "/*":
+            depth = 1
+            while depth and (mark := re.compile(r"/\*|\*/").search(text, end)):
+                depth += 1 if mark[0] == "/*" else -1
+                end = mark.end()
+            if depth:
+                end = len(text)
+        out += [text[i : match.start()], re.sub(r"[^\n]", " ", text[match.start() : end])]
+        i = end
+    return "".join([*out, text[i:]])
+
+
+def find_rust_body(code, start):
+    """Returns where the block after a header opens, or None for a declaration that
+    ends in `;`."""
+    depth = 0
+    for k in range(start, len(code)):
+        if code[k] in "([":
+            depth += 1
+        elif code[k] in ")]":
+            depth -= 1
+        elif depth == 0 and code[k] in "{;":
+            return k if code[k] == "{" else None
+    return None
+
+
+def collect_rust_blocks(code):
+    """Lists each impl and trait block with the type it belongs to."""
+    blocks = []
+    for match in RUST_BLOCK.finditer(code):
+        body = find_rust_body(code, match.end())
+        if body is None:
+            continue
+        # generics can nest, as in `impl<T: Into<Vec<u8>>> Name<T>`
+        header = code[match.end() : body].strip()
+        while header != (header := re.sub(r"(?<!-)<[^<>]*>", "", header)):
+            pass
+        header = re.split(r"\bwhere\b", header)[0]
+        is_trait_impl = match["kind"] == "impl" and re.search(r"\bfor\b", header) is not None
+        owner = re.match(r"\s*(?:\w+::)*(\w+)", header)
+        blocks.append(
+            {
+                "start": body,
+                "end": find_matching(code, body, "{", "}"),
+                "owner": owner[1] if owner else None,
+                "is_trait_impl": is_trait_impl,
+            }
+        )
+    return blocks
+
+
+def collect_rust_functions(path, text):
+    """Lists the functions whose names the author chose, so leaves out trait impls,
+    tests and the names Rust fixes."""
+    code = blank_out_rust_non_code(text)
+    blocks = collect_rust_blocks(code)
+    found = []
+    enclosing_ends = []
+    for match in RUST_FUNCTION.finditer(code):
+        body = find_rust_body(code, match.end())
+        if body is None:
+            continue
+        end = find_matching(code, body, "{", "}")
+        # a helper declared inside another function belongs to no impl
+        enclosing_ends = [(start, stop) for start, stop in enclosing_ends if stop > match.start()]
+        outer_start = max((start for start, _ in enclosing_ends), default=-1)
+        enclosing_ends.append((body, end))
+        around = [block for block in blocks if block["start"] < match.start() < block["end"] and block["start"] > outer_start]
+        attributes = re.search(r"(?:^[ \t]*#\[[^\n]*\n|^[ \t]*\n)*\Z", code[: match.start()], re.M)
+        if match["name"] in RUST_FIXED_NAMES or (around and around[-1]["is_trait_impl"]) or RUST_TEST.search(attributes[0]):
+            continue
+        found.append({**build_function(path, text, match, end), "owner": around[-1]["owner"] if around else None})
+    return found
 
 
 def build_function(path, text, match, end):
@@ -273,7 +381,7 @@ def is_generated(path):
 
 
 def get_name_verb(name):
-    """The name's leading word, with maybe/dangerous dropped and every question
+    """A camelCase name's leading word, with maybe/dangerous dropped and every question
     prefix read as `is`."""
     bare = re.sub(r"^(maybe|dangerous)(?=[A-Z])", "", name)
     words = re.split(r"(?=[A-Z])", bare)
@@ -284,7 +392,9 @@ def get_name_verb(name):
 def collect_calls(function):
     """Lines elsewhere in the repository that use the function, at most six."""
     name = function["name"]
-    out = run_git("grep", "-n", "-w", "-I", "-e", name, "--", *(f"*{ext}" for ext in EXTENSIONS))
+    is_rust = function["path"].endswith(RUST_EXTENSIONS)
+    extensions = RUST_EXTENSIONS if is_rust else SCRIPT_EXTENSIONS
+    out = run_git("grep", "-n", "-w", "-I", "-e", name, "--", *(f"*{ext}" for ext in extensions))
     calls = []
     for line in out.splitlines():
         path, _, rest = line.partition(":")
@@ -292,7 +402,10 @@ def collect_calls(function):
         if path == function["path"] and function["line"] <= int(number or 0) <= function["end_line"]:
             continue
         content = content.strip()
-        if content.startswith("import ") or re.search(rf"\bfunction\s+{re.escape(name)}\b", content):
+        if content.startswith("import ") or re.search(rf"\b(?:function|fn)\s+{re.escape(name)}\b", content):
+            continue
+        # Rust names are often common words, so only a call counts
+        if is_rust and not re.search(rf"\b{re.escape(name)}(?:::<.*>)?\(", content):
             continue
         calls.append(content)
         if len(calls) == 6:
@@ -300,8 +413,8 @@ def collect_calls(function):
     return calls
 
 
-def ask_jev(state, questions):
-    body = json.dumps({"model": MODEL, "state": state, "questions": questions}).encode()
+def ask_jev(state, questions, model=MODEL):
+    body = json.dumps({"model": model, "state": state, "questions": questions}).encode()
     headers = {"Authorization": f"Bearer {os.environ['TYPESAFE_API_KEY']}", "Content-Type": "application/json"}
     for attempt in range(4):
         request = urllib.request.Request(API, data=body, headers=headers, method="POST")
@@ -346,6 +459,33 @@ NAME_QUESTIONS = {
 
 
 def judge(function, verbs):
+    return judge_rust(function) if function["path"].endswith(RUST_EXTENSIONS) else judge_script(function, verbs)
+
+
+def judge_rust(function):
+    """Asks only about the name. Rust names that read well often have no verb, so the
+    verb question objects to nearly all of them."""
+    state = {
+        "language": "Rust",
+        "exported": function["exported"],
+        "method_of": function["owner"],
+        "name": function["name"],
+        "source": function["source"],
+        "calls": collect_calls(function),
+    }
+    score = ask_jev({"function": state}, NAME_QUESTIONS, RUST_MODEL)["name"]["noul"]
+    return {
+        **{k: function[k] for k in ("path", "line", "name", "exported", "owner")},
+        "name_score": round(score, 2),
+        "findings": build_name_findings(score),
+    }
+
+
+def build_name_findings(score):
+    return [("name", f"Jev doubts the name reads right at its call sites ({score:.2f})")] if score < NAME_THRESHOLD else []
+
+
+def judge_script(function, verbs):
     name = function["name"]
     hidden = re.sub(rf"\b{re.escape(name)}\b", "subject", function["source"])
     verb_answers = ask_jev({"function": {"source": hidden, "exported": function["exported"]}}, build_verb_questions(verbs))
@@ -363,9 +503,13 @@ def judge(function, verbs):
     elif verb_answers["fits"]["noul"] >= 0.5:
         findings.append(("uncommon-verb", f"`{name_verb}` is not a house verb; Jev reads the body as `{chosen}`"))
     score = name_answers["name"]["noul"]
-    if score < NAME_THRESHOLD:
-        findings.append(("name", f"Jev doubts the name reads right at its call sites ({score:.2f})"))
+    findings += build_name_findings(score)
     return {**{k: function[k] for k in ("path", "line", "name", "exported")}, "verb": name_verb, "jev_verb": chosen, "name_score": round(score, 2), "findings": findings}
+
+
+def format_name(function):
+    owner = function.get("owner")
+    return f"{owner}::{function['name']}" if owner else function["name"]
 
 
 def main():
@@ -396,7 +540,7 @@ def main():
 
     if args.dry_run:
         for function in functions:
-            print(f"{function['path']}:{function['line']} — {function['name']}")
+            print(f"{function['path']}:{function['line']} — {format_name(function)}")
         return
 
     if not functions:
@@ -415,7 +559,7 @@ def main():
     flagged = [r for r in results if r["findings"]]
     for result in flagged:
         for kind, reason in result["findings"]:
-            print(f"{result['path']}:{result['line']} — {result['name']} — JUDGE {kind} — {reason}")
+            print(f"{result['path']}:{result['line']} — {format_name(result)} — JUDGE {kind} — {reason}")
     print(f"{len(flagged)} of {len(results)} functions raised.", file=sys.stderr)
 
 
