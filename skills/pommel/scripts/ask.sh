@@ -7,7 +7,7 @@
 set -euo pipefail
 
 usage() {
-	echo "Usage: ask.sh <exec|set|unset|describe|search|...> [arguments of pommel]" >&2
+	echo "Usage: ask.sh <exec|set|unset|describe|list|search|...> [arguments of pommel]" >&2
 	exit 2
 }
 

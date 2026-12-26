@@ -23,8 +23,9 @@ The examples below shorten the path of the script to `ask.sh`.
 
 ## Finding the key
 
-`ask.sh search [text]` lists matching profiles and keys, never values. An empty
-text (`''`) lists all of them. Do not guess a profile or key name.
+`ask.sh list --all` lists every profile with its keys, and `ask.sh search [text]`
+lists those that match. Neither shows a value. Do not guess a profile or key
+name.
 
 ## Passing it to the command
 
