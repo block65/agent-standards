@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Runs one pommel command in a tmux popup over the current pane, so that the
-# user can enter a passphrase or a secret outside the transcript. Rings the
-# bell and sends a desktop notification first.
+# Runs one pommel command where the user can enter a passphrase or a secret
+# outside the transcript: in a terminal window of its own, or in a tmux popup
+# when there is no desktop.
 #
 # Prints what the command wrote, and exits with its exit code.
 set -euo pipefail
@@ -11,13 +11,23 @@ usage() {
 	exit 2
 }
 
-if [ "${1-}" = --in-popup ]; then
-	pommel=$2 out=$3
-	shift 3
+# In the window or popup. `$state` tells the script that opened it how far this
+# got, since not every terminal passes on an exit code.
+if [ "${1-}" = --inside ]; then
+	pommel=$2 state=$3 directory=$4
+	shift 4
+	cd "$directory"
+	trap 'echo "$?" >"$state/code"' EXIT
+	trap 'exit 130' INT HUP TERM
+	: >"$state/started"
+
 	# %q also escapes control characters, which could redraw what is shown.
 	printf 'An agent in %q asks to run this command:\n\n  pommel' "$PWD"
 	printf ' %q' "$@"
-	printf '\n\nPress Ctrl-C to refuse.\n\n'
+	# Without a pause, what the user is typing elsewhere would be the answer.
+	printf '\n\nPress Enter to continue, or Ctrl-C to refuse. '
+	read -rs _
+	printf '\n\n'
 
 	arguments=("$@")
 	if [ "$1" = exec ]; then
@@ -32,7 +42,13 @@ if [ "${1-}" = --in-popup ]; then
 			fi
 		done
 	fi
-	exec "$pommel" "${arguments[@]}" >"$out"
+	code=0
+	"$pommel" "${arguments[@]}" >"$state/out" || code=$?
+	if [ "$code" != 0 ] && [ ! -s "$state/out" ]; then
+		printf '\nThe command did not run. Press Enter to close. '
+		read -rs -t 30 _ || true
+	fi
+	exit "$code"
 fi
 
 case "${1-}" in
@@ -52,26 +68,48 @@ pommel=$(command -v pommel) || {
 	exit 127
 }
 
-if [ -z "${TMUX-}" ] || [ -z "${TMUX_PANE-}" ]; then
-	printf 'Not in tmux. Ask the user to run this in a terminal:\n\n  pommel' >&2
-	printf ' %q' "$@" >&2
-	echo >&2
-	exit 3
+state=$(mktemp -d)
+trap 'rm -rf "$state"' EXIT
+: >"$state/out"
+inside=(bash "$(realpath "$0")" --inside "$pommel" "$state" "$PWD" "$@")
+
+finish() {
+	cat "$state/out"
+	exit "$(cat "$state/code")"
+}
+
+open_window() {
+	if command -v foot >/dev/null && [ -n "${WAYLAND_DISPLAY-}" ]; then
+		foot --app-id=pommel --title=pommel --window-size-chars=100x20 "${inside[@]}"
+	elif command -v xdg-terminal-exec >/dev/null; then
+		xdg-terminal-exec "${inside[@]}"
+	else
+		return 1
+	fi
+}
+
+if [ -z "${SSH_CONNECTION-}" ] && [ -n "${WAYLAND_DISPLAY-}${DISPLAY-}" ]; then
+	open_window >/dev/null 2>&1 || true
+	# Some terminals hand the window to a server and return at once.
+	for _ in {1..20}; do
+		[ -e "$state/started" ] && break
+		sleep 0.1
+	done
+	if [ -e "$state/started" ]; then
+		until [ -s "$state/code" ]; do sleep 0.2; done
+		finish
+	fi
 fi
 
-out=$(mktemp)
-trap 'rm -f "$out"' EXIT
-
-# A bell inside a popup does not leave tmux, so it goes to the pane below.
-printf '\a' >"$(tmux display-message -p -t "$TMUX_PANE" '#{pane_tty}')" || true
-if command -v notify-send >/dev/null; then
-	where=$(tmux display-message -p -t "$TMUX_PANE" '#{session_name}:#{window_index}')
-	notify-send --app-name=pommel "pommel needs you in tmux $where" \
-		"pommel $1 ${2-}" >/dev/null 2>&1 || true
+if [ -n "${TMUX-}" ] && [ -n "${TMUX_PANE-}" ]; then
+	# A bell inside a popup does not leave tmux, so it goes to the pane below.
+	printf '\a' >"$(tmux display-message -p -t "$TMUX_PANE" '#{pane_tty}')" || true
+	tmux display-popup -E -t "$TMUX_PANE" -w 85% -h 60% -T ' pommel ' \
+		-e "PATH=$PATH" "${inside[@]}" || true
+	[ -s "$state/code" ] && finish
 fi
 
-code=0
-tmux display-popup -E -t "$TMUX_PANE" -d "$PWD" -w 85% -h 60% -T ' pommel ' \
-	-e "PATH=$PATH" bash "$0" --in-popup "$pommel" "$out" "$@" || code=$?
-cat "$out"
-exit "$code"
+printf 'No window could be opened. Ask the user to run this in a terminal:\n\n  pommel' >&2
+printf ' %q' "$@" >&2
+echo >&2
+exit 3

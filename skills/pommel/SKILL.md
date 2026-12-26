@@ -5,8 +5,9 @@ allowed-tools: Bash(*/skills/pommel/scripts/ask.sh *)
 ---
 
 pommel keeps secrets in encrypted profiles, which are normally locked. Run the
-command that needs a secret through the script below. It opens a tmux popup
-where the user enters the passphrase, and the profile stays locked afterwards.
+command that needs a secret through the script below. It opens a terminal
+window, or a tmux popup without a desktop, where the user sees the command and
+enters the passphrase. The profile stays locked afterwards.
 
 ```
 ${CLAUDE_PLUGIN_ROOT}/skills/pommel/scripts/ask.sh exec [profile] --include [KEY] -- [command]
@@ -16,8 +17,9 @@ ${CLAUDE_PLUGIN_ROOT}/skills/pommel/scripts/ask.sh exec [profile] --include [KEY
 2. Run the script with a Bash timeout of 600000: it waits for the user.
 3. Read the output and exit code, which are those of the command.
 
-The user enters the passphrase for every popup. Combine the steps that need the
-secret into one command, and test that command with a placeholder value first.
+The user enters the passphrase every time the script runs. Combine the steps
+that need the secret into one command, and test that command with a placeholder
+value first.
 
 The examples below shorten the path of the script to `ask.sh`.
 
@@ -48,7 +50,7 @@ ask.sh exec [profile] --include [KEY] -- sh -c '[VARIABLE]="$[KEY]" exec [comman
 ## Storing and removing
 
 - `ask.sh set [profile] [KEY]` prompts the user for the secret and the
-  passphrase in the popup. Do not ask for a secret in the chat.
+  passphrase in the window. Do not ask for a secret in the chat.
 - `ask.sh unset [profile] [KEY] --force` removes a secret. Ask the user to
   confirm the key first.
 
@@ -67,13 +69,14 @@ printed value in `POMMEL_SESSION`. Suggest `pommel session end` when done.
 
 ## When the command does not run
 
-A failure with no output means that the user pressed Ctrl-C or that pommel
-refused the request. Ask the user which it was before opening another popup. For
-exit code 2, run the same `pommel` command without the script to see the error:
-pommel reports wrong usage before it prompts.
+Exit code 130 means that the user refused or closed the window. Do not open
+another one without asking. Another failure with no output comes from pommel,
+which showed the user the reason: ask for it. For exit code 2, run the same
+`pommel` command without the script to see the error, since pommel reports wrong
+usage before it prompts.
 
-If the script prints "Not in tmux", give the user the command that it prints, to
-run in a terminal.
+If the script prints "No window could be opened", give the user the command that
+it prints, to run in a terminal.
 
 ## In code and scheduled jobs
 
