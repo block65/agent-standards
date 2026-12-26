@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs one pommel command in a tmux popup over the current pane, so that the
-# user can type a passphrase or a secret that the agent never sees. Rings the
+# user can enter a passphrase or a secret outside the transcript. Rings the
 # bell and sends a desktop notification first.
 #
 # Prints what the command wrote, and exits with its exit code.
@@ -15,9 +15,9 @@ if [ "${1-}" = --in-popup ]; then
 	pommel=$2 out=$3
 	shift 3
 	# %q also escapes control characters, which could redraw what is shown.
-	printf 'An agent in %q asks to run:\n\n  pommel' "$PWD"
+	printf 'An agent in %q asks to run this command:\n\n  pommel' "$PWD"
 	printf ' %q' "$@"
-	printf '\n\nCtrl-C to refuse.\n\n'
+	printf '\n\nPress Ctrl-C to refuse.\n\n'
 
 	arguments=("$@")
 	if [ "$1" = exec ]; then

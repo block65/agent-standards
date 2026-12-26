@@ -1,30 +1,32 @@
 ---
 name: pommel
-description: "Gets a command the secrets it needs from pommel, the secrets CLI, without the agent seeing them and without unlocking a profile. Use whenever a command needs an API key, token or password that is not in the environment, when the user says a key is 'in pommel', or when pommel reports a locked profile (exit code 5). Also use to store, remove or find a secret mid-session. Common phrases: 'the key is in pommel', 'use my personal profile', 'run it with the API key', 'save this token', 'which profile has the X key', 'how do I give you the key'."
+description: "Runs a command with the secrets it needs from pommel, the Block65 secrets CLI, without printing them or unlocking the profile. Use whenever a command needs an API key, token or password that is not in the environment, when the user says a key is 'in pommel', or when pommel reports a locked profile (exit code 5). Also use to store, remove or find a secret mid-session. Common phrases: 'the key is in pommel', 'use my personal profile', 'run it with the API key', 'save this token', 'which profile has the X key', 'how do I give you the key'."
 allowed-tools: Bash(*/skills/pommel/scripts/ask.sh *)
 ---
 
-A locked profile is the normal state. Run the one command that needs a secret
-through the script below, which opens a popup where the user types the
-passphrase. The profile stays locked afterwards.
+pommel keeps secrets in encrypted profiles, which are normally locked. Run the
+command that needs a secret through the script below. It opens a tmux popup
+where the user enters the passphrase, and the profile stays locked afterwards.
 
 ```
 ${CLAUDE_PLUGIN_ROOT}/skills/pommel/scripts/ask.sh exec [profile] --include [KEY] -- [command]
 ```
 
-1. Say in one line what is about to open and which keys it uses.
+1. Tell the user in one line which command will run and which keys it gets.
 2. Run the script with a Bash timeout of 600000: it waits for the user.
 3. Read the output and exit code, which are those of the command.
 
-Each popup costs the user a passphrase, so put everything that needs the secret
-into one command, and test that command first with a made-up value.
+The user enters the passphrase for every popup. Combine the steps that need the
+secret into one command, and test that command with a placeholder value first.
+
+The examples below shorten the path of the script to `ask.sh`.
 
 ## Finding the key
 
 `ask.sh search [text]` lists matching profiles and keys, never values. An empty
 text (`''`) lists all of them. Do not guess a profile or key name.
 
-## Handing it over
+## Passing it to the command
 
 Name each key the command needs and no others. Take the first option that the
 program supports:
@@ -44,9 +46,10 @@ ask.sh exec [profile] --include [KEY] -- sh -c '[VARIABLE]="$[KEY]" exec [comman
 
 ## Storing and removing
 
-`ask.sh set [profile] [KEY]` asks the user for the secret in the popup, then for
-the passphrase. Never ask for a secret in the chat. `ask.sh unset [profile] [KEY]
---force` removes one, and needs the user's yes for that key first.
+- `ask.sh set [profile] [KEY]` prompts the user for the secret and the
+  passphrase in the popup. Do not ask for a secret in the chat.
+- `ask.sh unset [profile] [KEY] --force` removes a secret. Ask the user to
+  confirm the key first.
 
 ## Keeping values out of the transcript
 
@@ -61,18 +64,19 @@ If many commands need the same key, ask the user to run
 `pommel session [profile] --key [KEY] --for 15m` and to start the agent with the
 printed value in `POMMEL_SESSION`. Suggest `pommel session end` when done.
 
-## When it does not run
+## When the command does not run
 
-A failure with no output means that the user pressed Ctrl-C or pommel refused.
-Ask which before opening another popup. For exit code 2, run the same `pommel`
-command without the script: it reports wrong usage before it asks for anything.
+A failure with no output means that the user pressed Ctrl-C or that pommel
+refused the request. Ask the user which it was before opening another popup. For
+exit code 2, run the same `pommel` command without the script to see the error:
+pommel reports wrong usage before it prompts.
 
-Exit code 3 from the script means there is no tmux. Give the user the printed
-command to run in a terminal.
+If the script prints "Not in tmux", give the user the command that it prints, to
+run in a terminal.
 
 ## In code and scheduled jobs
 
 Programs read secrets from a variable or a file, and whatever starts them
-supplies the value. Do not call pommel from a program or a build script. A job
-that runs unattended cannot use pommel, since nobody is there to type the
-passphrase.
+supplies the value. Do not call pommel from a program or a build script. A
+scheduled job needs another source of secrets, because pommel requires a person
+to enter the passphrase.
