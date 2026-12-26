@@ -1,33 +1,36 @@
 ---
 name: pommel
 description: "Runs a command with the secrets it needs from pommel, the Block65 secrets CLI, without printing them or unlocking the profile. Use whenever a command needs an API key, token or password that is not in the environment, when the user says a key is 'in pommel', or when pommel reports a locked profile (exit code 5). Also use to store, remove or find a secret mid-session. Common phrases: 'the key is in pommel', 'use my personal profile', 'run it with the API key', 'save this token', 'which profile has the X key', 'how do I give you the key'."
-allowed-tools: Bash(*/skills/pommel/scripts/ask.sh *)
+allowed-tools: Bash(pommel list *) Bash(pommel search *)
 ---
 
 pommel keeps secrets in encrypted profiles, which are normally locked. Run the
-command that needs a secret through the script below. It opens a terminal
-window, or a tmux popup without a desktop, where the user sees the command and
-enters the passphrase. The profile stays locked afterwards.
+command that needs a secret through `pommel exec`. The user sees what it asks
+for and enters the passphrase in a dialog, outside the transcript. The profile
+stays locked afterwards.
 
 ```
-${CLAUDE_PLUGIN_ROOT}/skills/pommel/scripts/ask.sh exec [profile] --include [KEY] -- [command]
+pommel exec [profile] --include [KEY] -- [command]
 ```
 
 1. Tell the user in one line which command will run and which keys it gets.
-2. Run the script with a Bash timeout of 600000: it waits for the user.
+2. Run it with a Bash timeout of 600000: it waits for the user.
 3. Read the output and exit code, which are those of the command.
 
-The user enters the passphrase every time the script runs. Combine the steps
-that need the secret into one command, and test that command with a placeholder
-value first.
+The dialog comes from the program that `POMMEL_ASKPASS` names. If the variable
+is not set, pommel fails with exit code 5: give the user the command to run in a
+terminal.
 
-The examples below shorten the path of the script to `ask.sh`.
+The user enters the passphrase every time. Combine the steps that need the
+secret into one command, and test that command with a placeholder value first.
+Put several steps in a script file and run that: the dialog names only the
+program, and `sh` tells the user nothing.
 
 ## Finding the key
 
-`ask.sh list --all` lists every profile with its keys, and `ask.sh search [text]`
-lists those that match. Neither shows a value. Do not guess a profile or key
-name.
+`pommel list --all` lists every profile with its keys, and
+`pommel search [text]` lists those that match. Neither shows a value. Do not
+guess a profile or key name.
 
 ## Passing it to the command
 
@@ -41,17 +44,18 @@ program supports:
 | `--include [KEY]` | the secret in the variable `[KEY]`, which its children inherit |
 
 `--once` and `--file` take another variable name as `[VARIABLE]=[KEY]`.
-`--include` does not, so rename inside the command:
+`--include` does not, so rename it in a script and run that:
 
 ```
-ask.sh exec [profile] --include [KEY] -- sh -c '[VARIABLE]="$[KEY]" exec [command]'
+[VARIABLE]="$[KEY]" exec [command]
 ```
 
 ## Storing and removing
 
-- `ask.sh set [profile] [KEY]` prompts the user for the secret and the
-  passphrase in the window. Do not ask for a secret in the chat.
-- `ask.sh unset [profile] [KEY] --force` removes a secret. Ask the user to
+- `pommel set [profile] [KEY]` asks the user for the secret and the passphrase
+  in the dialog. Do not ask for a secret in the chat. This works for a new key
+  only: to replace a secret, the user runs the command in a terminal.
+- `pommel unset [profile] [KEY] --force` removes a secret. Ask the user to
   confirm the key first.
 
 ## Keeping values out of the transcript
@@ -69,14 +73,12 @@ printed value in `POMMEL_SESSION`. Suggest `pommel session end` when done.
 
 ## When the command does not run
 
-Exit code 130 means that the user refused or closed the window. Do not open
-another one without asking. Another failure with no output comes from pommel,
-which showed the user the reason: ask for it. For exit code 2, run the same
-`pommel` command without the script to see the error, since pommel reports wrong
-usage before it prompts.
-
-If the script prints "No window could be opened", give the user the command that
-it prints, to run in a terminal.
+- "Cancelled", with exit code 1: the user refused, or did not answer in time. Do
+  not ask again without checking with them.
+- Exit code 5: the profile is locked and pommel cannot ask. Give the user the
+  command to run in a terminal.
+- "The passphrase is wrong", with exit code 4: tell the user, since the dialog
+  does not.
 
 ## In code and scheduled jobs
 
