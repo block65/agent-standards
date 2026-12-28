@@ -21,16 +21,38 @@ The dialog comes from the program that `POMMEL_ASKPASS` names. If the variable
 is not set, pommel fails with exit code 5: give the user the command to run in a
 terminal.
 
-The user enters the passphrase every time. Combine the steps that need the
-secret into one command, and test that command with a placeholder value first.
-Put several steps in a script file and run that: the dialog names only the
-program, and `sh` tells the user nothing.
+The user enters the passphrase every time, so test the command with a placeholder
+value first. Run a script file with a clear name, not `sh -c`: the dialog names
+the program, and `sh` tells the user nothing.
+
+## Several commands
+
+When the steps are known, put them in one script. When each step depends on the
+last, ask once for a session, limited to the keys and the few minutes you need:
+
+```
+(umask 077; pommel session [profile] --key [KEY] --for 10m > [file])
+POMMEL_SESSION="$(cat [file])" pommel exec [profile] --include [KEY] -- [command]
+```
+
+- Tell the user what the session is for. They approve the keys and the time, not
+  each command, so do nothing with it that you did not mention.
+- Keep `[file]` in a temporary folder outside the project, and never print it:
+  anyone with the value can read the keys until the session ends.
+- When done, delete the file and run `pommel session end [id]` with the id from
+  `pommel session list`. Without an id it ends the sessions of other agents too.
+- Do not use a session for a single command or a destructive one.
 
 ## Finding the key
 
-`pommel list --all` lists every profile with its keys, and
-`pommel search [text]` lists those that match. Neither shows a value. Do not
-guess a profile or key name.
+Every `pommel list` and `pommel search` asks the user for the passphrase, so run
+one of them, once. Skip it when the user or the conversation already gives the
+profile and key.
+
+`pommel list --all` gives every profile with its keys, as JSON and without any
+value. Read the whole output instead of filtering it: a filter that misses means
+asking again. Look for other names in the same output, not with another command.
+Do not guess a profile or key name.
 
 ## Passing it to the command
 
@@ -66,10 +88,6 @@ program supports:
   programs can read it.
 - Do not ask for `pommel unlock`: every program in the login session can then
   read the whole profile.
-
-If many commands need the same key, ask the user to run
-`pommel session [profile] --key [KEY] --for 15m` and to start the agent with the
-printed value in `POMMEL_SESSION`. Suggest `pommel session end` when done.
 
 ## When the command does not run
 
