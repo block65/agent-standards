@@ -6,7 +6,7 @@ typecheck:
     pnpm exec tsc -p .
 
 lint *ARGS:
-    pnpm exec oxlint {{ ARGS }}
+    pnpm exec oxlint --deny-warnings {{ ARGS }}
 
 fmt:
     pnpm exec oxfmt
