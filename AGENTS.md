@@ -30,8 +30,10 @@ name the rule it tests.
    reaches consumers on their next sync. Keep `main` releasable.
 2. **The `block65-tools` plugin**: `.claude-plugin/plugin.json`,
    `skills/*/SKILL.md` and `hooks/`, listed in
-   `.claude-plugin/marketplace.json`. Bump the plugin version when skills or
-   hooks change.
+   `.claude-plugin/marketplace.json`. Leave the version alone in
+   a pull request that changes skills or hooks. Release after the merge: bump the
+   version on `main`, commit, tag that commit `v[version]`, push both and publish
+   a GitHub release. A bumped version with no tag is an unfinished release.
 
 Hooks bind where a standard only advises. Ship a hook check only for a rule
 decidable from the text alone, and let it block once, so a disputed finding
