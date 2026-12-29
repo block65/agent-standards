@@ -2,8 +2,8 @@
 	"name": "block65-tools",
 	"description": "Skills and hooks for Block65 software development. The standards themselves load through each project's AGENTS.md",
 	"version": "0.31.0",
-	"license": "UNLICENSED",
 	"author": {
 		"name": "Block65"
-	}
+	},
+	"license": "UNLICENSED"
 }
