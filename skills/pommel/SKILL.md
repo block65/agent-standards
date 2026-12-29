@@ -1,7 +1,7 @@
 ---
 name: pommel
 description: "Runs a command with the secrets it needs from pommel, the Block65 secrets CLI, without printing them or unlocking the profile. Use whenever a command needs an API key, token or password that is not in the environment, when the user says a key is 'in pommel', or when pommel reports a locked profile (exit code 5). Also use to store, remove or find a secret mid-session. Common phrases: 'the key is in pommel', 'use my personal profile', 'run it with the API key', 'save this token', 'which profile has the X key', 'how do I give you the key'."
-allowed-tools: Bash(pommel list *) Bash(pommel search *)
+allowed-tools: Bash(pommel search *)
 ---
 
 pommel keeps secrets in encrypted profiles, which are normally locked. Run the
@@ -21,16 +21,45 @@ The dialog comes from the program that `POMMEL_ASKPASS` names. If the variable
 is not set, pommel fails with exit code 5: give the user the command to run in a
 terminal.
 
-The user enters the passphrase every time. Combine the steps that need the
-secret into one command, and test that command with a placeholder value first.
-Put several steps in a script file and run that: the dialog names only the
-program, and `sh` tells the user nothing.
+The user enters the passphrase every time, so test the command with a placeholder
+value first. Run a script file with a clear name, not `sh -c`: the dialog names
+the program, and `sh` tells the user nothing.
+
+## Several commands
+
+When the steps are known, put them in one script. When each step depends on the
+last, ask once for a session, limited to the keys and the few minutes you need:
+
+```
+(umask 077; pommel session [profile] --key [KEY] --for 10m > [file])
+POMMEL_SESSION="$(cat [file])" pommel exec [profile] --include [KEY] -- [command]
+```
+
+- Tell the user what the session is for. They approve the keys and the time, not
+  each command, so do nothing with it that you did not mention.
+- Keep `[file]` in a temporary folder outside the project, and never print it:
+  anyone with the value can read the keys until the session ends.
+- When done, delete the file and run `pommel session end [id]` with the id from
+  `pommel session list`. Without an id it ends the sessions of other agents too.
+- Do not use a session for a single command or a destructive one.
 
 ## Finding the key
 
-`pommel list --all` lists every profile with its keys, and
-`pommel search [text]` lists those that match. Neither shows a value. Do not
-guess a profile or key name.
+Every `pommel search` and `pommel list` interrupts the user for the passphrase.
+Look only when the task needs a secret and neither the user nor the conversation
+gives the profile and key. If the task can go on without the secret, ask first
+whether to look.
+
+1. Tell the user what you are looking for and why. The dialog shows only the
+   command.
+2. Run `pommel search [text]` as a command of its own, not inside a script or a
+   chain, with a Bash timeout of 600000. It matches part of a profile name, key
+   or description, so use one short word, such as the name of the service.
+3. If nothing matches, say so, then run `pommel list --all` once. It gives every
+   profile with its keys. Read the whole output instead of filtering it: a
+   filter that misses means asking again.
+
+Neither command prints a value. Do not guess a profile or key name.
 
 ## Passing it to the command
 
@@ -66,10 +95,6 @@ program supports:
   programs can read it.
 - Do not ask for `pommel unlock`: every program in the login session can then
   read the whole profile.
-
-If many commands need the same key, ask the user to run
-`pommel session [profile] --key [KEY] --for 15m` and to start the agent with the
-printed value in `POMMEL_SESSION`. Suggest `pommel session end` when done.
 
 ## When the command does not run
 
