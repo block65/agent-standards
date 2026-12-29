@@ -30,10 +30,11 @@ name the rule it tests.
    reaches consumers on their next sync. Keep `main` releasable.
 2. **The `block65-tools` plugin**: `.claude-plugin/plugin.json`,
    `skills/*/SKILL.md` and `hooks/`, listed in
-   `.claude-plugin/marketplace.json`. A pull request that changes
-   them leaves the version alone, since it does not decide which release it goes
-   in. Releasing is a separate step after merging: bump the version, commit, tag
-   that commit on `main` as `v[version]` and publish a GitHub release.
+   `.claude-plugin/marketplace.json`. A pull request that changes them leaves
+   the version alone, since it does not decide which release it goes in.
+   Releasing is a separate step after merging: bump the version in a pull
+   request of its own, then tag its commit on `main` as `v[version]` and publish
+   a GitHub release.
 
 Hooks bind where a standard only advises. Ship a hook check only for a rule
 decidable from the text alone, and let it block once, so a disputed finding
