@@ -1,6 +1,5 @@
 import type {
 	EngineInterface,
-	ModelForkResult,
 	ModelUsage,
 	On,
 	SessionPromptCache,
@@ -172,18 +171,14 @@ async function askShort($: EngineInterface, focus: string) {
 	return { reply, isShortened: true };
 }
 
-function isUnforkable(reply: ModelForkResult) {
-	return !reply.isAnswered && reply.reason === "nothing-to-fork";
-}
-
 // A resumed session has nothing to fork before its first reply, yet its messages can be read
 async function askFullIfForkable($: EngineInterface, focus: string) {
 	const full = await askFull($, focus);
 	const messages = await $.session.messages();
+	const isUnforkable =
+		!full.reply.isAnswered && full.reply.reason === "nothing-to-fork";
 
-	return isUnforkable(full.reply) && messages.length > 0
-		? askShort($, focus)
-		: full;
+	return isUnforkable && messages.length > 0 ? askShort($, focus) : full;
 }
 
 async function askForHandover(

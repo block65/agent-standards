@@ -1,6 +1,7 @@
 {
 	"name": "@block65/agent-standards",
 	"private": true,
+	"license": "UNLICENSED",
 	"type": "module",
 	"devDependencies": {
 		"@block65/shared-config": "^0.14.0",
