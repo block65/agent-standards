@@ -29,6 +29,8 @@ const arms = ["control", "consumer"] as const satisfies Arm[];
 
 const taskSchema = v.object({
 	kind: v.picklist(["create", "fix"]),
+	// A Rust task starts from an empty repository instead of the fixture
+	language: v.optional(v.picklist(["typescript", "rust"]), "typescript"),
 	prompt: v.string(),
 	judge: v.optional(v.array(v.string())),
 });
@@ -59,7 +61,10 @@ const resultEventSchema = v.object({
 const toolUseSchema = v.object({
 	type: v.literal("tool_use"),
 	name: v.string(),
-	input: v.object({ file_path: v.optional(v.string()) }),
+	input: v.object({
+		file_path: v.optional(v.string()),
+		command: v.optional(v.string()),
+	}),
 });
 
 const assistantEventSchema = v.object({
@@ -110,9 +115,11 @@ const resultSchema = v.object({
 	dir: v.string(),
 	agent: v.optional(resultEventSchema),
 	readStandards: v.boolean(),
+	readBooks: v.optional(v.boolean(), false),
 	introduced: v.array(diagnosticSchema),
 	touchedDelta: v.record(v.string(), v.number()),
 	typecheck: v.object({ pass: v.boolean(), errors: v.number() }),
+	build: v.optional(v.object({ testsPass: v.boolean(), targetMb: v.number() })),
 	verdicts: v.array(
 		v.object({ criterion: v.string(), pass: v.boolean(), reason: v.string() }),
 	),
@@ -129,6 +136,7 @@ const { values } = parseArgs({
 		model: { type: "string" },
 		out: { type: "string" },
 		regrade: { type: "string" },
+		standards: { type: "string", default: root },
 	},
 });
 
@@ -145,6 +153,17 @@ const isolation = [
 	"--no-session-persistence",
 ];
 
+// Rust agents may build what they write, and read books through compend
+const agentTools = {
+	typescript: ["--tools", "Read,Write,Edit,Glob,Grep"],
+	rust: [
+		"--tools",
+		"Read,Write,Edit,Glob,Grep,Bash",
+		"--allowedTools",
+		"Bash(cargo *),Bash(compend get *),Bash(compend list *)",
+	],
+};
+
 type Diagnostic = v.InferOutput<typeof diagnosticSchema>;
 
 type Verdict = RunResult["verdicts"][number];
@@ -159,7 +178,7 @@ type RunSpec = { task: Task; arm: Arm; runNumber: number; dir: string };
 async function runCommand(
 	command: string,
 	args: string[],
-	options: { cwd: string; timeout?: number },
+	options: { cwd: string; timeout?: number; env?: NodeJS.ProcessEnv },
 ) {
 	try {
 		const { stdout } = await exec(command, args, {
@@ -200,9 +219,22 @@ async function loadTasks() {
 	);
 }
 
+async function copyFixture(dir: string) {
+	await cp(path.join(evals, "fixture"), dir, { recursive: true });
+
+	// Block65 projects parse with valibot, so a run can import it as they do
+	const valibot = await realpath(path.join(root, "node_modules/valibot"));
+
+	await mkdir(path.join(dir, "node_modules"));
+	await symlink(valibot, path.join(dir, "node_modules/valibot"));
+}
+
 async function prepare({ task, arm, dir }: RunSpec) {
 	await mkdir(dir, { recursive: true });
-	await cp(path.join(evals, "fixture"), dir, { recursive: true });
+
+	if (task.language === "typescript") {
+		await copyFixture(dir);
+	}
 
 	const files = path.join(evals, "tasks", task.id, "files");
 
@@ -213,19 +245,17 @@ async function prepare({ task, arm, dir }: RunSpec) {
 		});
 	}
 
-	// Block65 projects parse with valibot, so a run can import it as they do
-	const valibot = await realpath(path.join(root, "node_modules/valibot"));
-
-	await mkdir(path.join(dir, "node_modules"));
-	await symlink(valibot, path.join(dir, "node_modules/valibot"));
-
 	if (arm === "consumer") {
 		await cp(path.join(evals, "consumer"), dir, { recursive: true });
 		await Promise.all(
 			standards.map((entry) =>
-				cp(path.join(root, entry), path.join(dir, "agent-standards", entry), {
-					recursive: true,
-				}),
+				cp(
+					path.join(values.standards, entry),
+					path.join(dir, "agent-standards", entry),
+					{
+						recursive: true,
+					},
+				),
 			),
 		);
 	}
@@ -234,9 +264,13 @@ async function prepare({ task, arm, dir }: RunSpec) {
 
 	await runCommand("git", ["init", "-q"], { cwd: dir });
 	await runCommand("git", ["add", "-A"], { cwd: dir });
-	await runCommand("git", [...identity, "commit", "-qm", "base"], {
-		cwd: dir,
-	});
+	await runCommand(
+		"git",
+		[...identity, "commit", "-qm", "base", "--allow-empty"],
+		{
+			cwd: dir,
+		},
+	);
 }
 
 async function lint(dir: string) {
@@ -290,15 +324,14 @@ function countRule(diagnostics: Diagnostic[], rule: string) {
 	return diagnostics.filter((d) => d.rule === rule).length;
 }
 
-async function runAgent(dir: string, prompt: string) {
+async function runAgent({ task, dir }: RunSpec, env: NodeJS.ProcessEnv) {
 	const { stdout } = await runCommand(
 		"claude",
 		[
 			"-p",
-			`${prompt}\n\nWork without asking questions; make the reasonable choice and finish the change.`,
+			`${task.prompt}\n\nWork without asking questions; make the reasonable choice and finish the change.`,
 			...isolation,
-			"--tools",
-			"Read,Write,Edit,Glob,Grep",
+			...agentTools[task.language],
 			"--permission-mode",
 			"acceptEdits",
 			"--output-format",
@@ -306,7 +339,7 @@ async function runAgent(dir: string, prompt: string) {
 			"--verbose",
 			...modelArgs,
 		],
-		{ cwd: dir, timeout: 15 * 60_000 },
+		{ cwd: dir, env, timeout: 25 * 60_000 },
 	);
 	const events = stdout
 		.split("\n")
@@ -324,14 +357,28 @@ async function runAgent(dir: string, prompt: string) {
 		result,
 		readStandards: toolUses.some(
 			(use) =>
-				use.name === "Read" &&
-				use.input.file_path?.includes("agent-standards/lang/") === true,
+				(use.name === "Read" &&
+					use.input.file_path?.includes("agent-standards/lang/") === true) ||
+				use.input.command?.includes("lang/") === true,
+		),
+		readBooks: toolUses.some(
+			(use) => use.input.command?.includes("compend get") === true,
 		),
 	};
 }
 
 // A judge reads the diff correctly only with the compiler flags and domain types
-async function readProjectContext(dir: string) {
+async function readProjectContext(task: Task, dir: string) {
+	if (task.language === "rust") {
+		const { stdout } = await runCommand(
+			"git",
+			["ls-files", "--", ...authored],
+			{ cwd: dir },
+		);
+
+		return `Every file in the repository:\n${stdout}`;
+	}
+
 	const domainFiles = await readdir(path.join(dir, "src/domain"));
 	const files = ["tsconfig.json", ...domainFiles.map((f) => `src/domain/${f}`)];
 	const contents = await Promise.all(
@@ -349,7 +396,7 @@ async function judge(task: Task, dir: string) {
 	const criteria = task.judge;
 	const { stdout: diff } = await runCommand(
 		"git",
-		["diff", "--cached", "HEAD", "--", ...authored],
+		["diff", "--cached", "HEAD", "--", ...authored, ":!*Cargo.lock"],
 		{ cwd: dir },
 	);
 
@@ -357,7 +404,7 @@ async function judge(task: Task, dir: string) {
 		return [];
 	}
 
-	const context = await readProjectContext(dir);
+	const context = await readProjectContext(task, dir);
 
 	const numbered = criteria.map((c, i) => `${i + 1}. ${c}`).join("\n");
 
@@ -402,7 +449,11 @@ async function judge(task: Task, dir: string) {
 }
 
 // Lints the base commit and the agent's staged result, counting only added lines
-async function gradeLint(dir: string) {
+async function gradeLint(task: Task, dir: string) {
+	if (task.language === "rust") {
+		return { introduced: [], touchedDelta: {} };
+	}
+
 	const base = await mkdtemp(path.join(os.tmpdir(), "eval-base-"));
 
 	await runCommand("sh", ["-c", `git archive HEAD | tar -x -C '${base}'`], {
@@ -439,19 +490,59 @@ async function gradeLint(dir: string) {
 	};
 }
 
+async function typecheck(task: Task, dir: string, env: NodeJS.ProcessEnv) {
+	const { ok, stdout } =
+		task.language === "rust"
+			? await runCommand(
+					"cargo",
+					["check", "-q", "--all-targets", "--message-format", "short"],
+					{ cwd: dir, env, timeout: 10 * 60_000 },
+				)
+			: await runCommand(
+					path.join(root, "node_modules/.bin/tsc"),
+					["-p", path.join(dir, "tsconfig.json")],
+					{ cwd: dir },
+				);
+
+	return {
+		pass: ok,
+		errors: stdout.split("\n").filter((line) => line.includes("error TS"))
+			.length,
+	};
+}
+
+// Tests from an empty target, since the agent's own builds would inflate its size
+async function measureBuild(dir: string, target: string) {
+	await rm(target, { recursive: true });
+	const tests = await runCommand("cargo", ["test", "-q", "--workspace"], {
+		cwd: dir,
+		env: { ...process.env, CARGO_TARGET_DIR: target },
+		timeout: 10 * 60_000,
+	});
+
+	await mkdir(target, { recursive: true });
+	const { stdout } = await runCommand("du", ["-sm", target], { cwd: dir });
+
+	return { testsPass: tests.ok, targetMb: Number(stdout.split("\t")[0]) };
+}
+
 async function score(spec: RunSpec) {
 	const { task, arm, runNumber, dir } = spec;
 
 	await prepare(spec);
-	const agent = await runAgent(dir, task.prompt);
+
+	// A missing .gitignore would otherwise stage the build output
+	const target = await mkdtemp(path.join(os.tmpdir(), "eval-target-"));
+	const env = { ...process.env, CARGO_TARGET_DIR: target };
+	const agent = await runAgent(spec, env);
 
 	await runCommand("git", ["add", "-A"], { cwd: dir });
-	const graded = await gradeLint(dir);
-	const typecheck = await runCommand(
-		path.join(root, "node_modules/.bin/tsc"),
-		["-p", path.join(dir, "tsconfig.json")],
-		{ cwd: dir },
-	);
+	const graded = await gradeLint(task, dir);
+	const typechecked = await typecheck(task, dir, env);
+	const build =
+		task.language === "rust" ? await measureBuild(dir, target) : undefined;
+
+	await rm(target, { recursive: true });
 	const verdicts = await judge(task, dir);
 
 	const result: RunResult = {
@@ -462,13 +553,10 @@ async function score(spec: RunSpec) {
 		dir,
 		agent: agent.result,
 		readStandards: agent.readStandards,
+		readBooks: agent.readBooks,
 		...graded,
-		typecheck: {
-			pass: typecheck.ok,
-			errors: typecheck.stdout
-				.split("\n")
-				.filter((line) => line.includes("error TS")).length,
-		},
+		typecheck: typechecked,
+		build,
 		verdicts,
 	};
 
@@ -477,7 +565,7 @@ async function score(spec: RunSpec) {
 		JSON.stringify(result, undefined, "\t"),
 	);
 	console.error(
-		`${task.id} ${arm} #${runNumber}: ${result.introduced.length} findings, typecheck ${typecheck.ok ? "ok" : "failed"}`,
+		`${task.id} ${arm} #${runNumber}: ${result.introduced.length} findings, typecheck ${typechecked.pass ? "ok" : "failed"}`,
 	);
 
 	return result;
@@ -518,6 +606,14 @@ function sumCost(runs: RunResult[]) {
 		.filter((agent) => agent !== undefined)
 		.reduce((sum, agent) => sum + agent.total_cost_usd, 0)
 		.toFixed(2);
+}
+
+function averageTargetMb(runs: RunResult[]) {
+	const sizes = runs.flatMap((r) => r.build?.targetMb ?? []);
+
+	return sizes.length === 0
+		? "–"
+		: String(Math.round(sizes.reduce((a, b) => a + b, 0) / sizes.length));
 }
 
 function formatReport(results: RunResult[], selectedArms: Arm[]) {
@@ -566,9 +662,21 @@ function formatReport(results: RunResult[], selectedArms: Arm[]) {
 		row("read a lang standard", (runs) =>
 			formatPercent(runs.filter((r) => r.readStandards).length, runs.length),
 		),
+		row("read a compend book", (runs) =>
+			formatPercent(runs.filter((r) => r.readBooks).length, runs.length),
+		),
 		row("typecheck passes", (runs) =>
 			formatPercent(runs.filter((r) => r.typecheck.pass).length, runs.length),
 		),
+		row("Rust tests pass", (runs) => {
+			const builds = runs.flatMap((r) => r.build ?? []);
+
+			return formatPercent(
+				builds.filter((b) => b.testsPass).length,
+				builds.length,
+			);
+		}),
+		row("Rust target after one test build (MB)", averageTargetMb),
 		row("cost (USD)", sumCost),
 		"",
 		"## Lint findings on added lines",
@@ -612,7 +720,7 @@ async function regrade(out: string) {
 			throw new Error(`Task ${result.task} no longer exists`);
 		}
 
-		const graded = await gradeLint(result.dir);
+		const graded = await gradeLint(task, result.dir);
 		const verdicts = await judge(task, result.dir);
 
 		return Object.assign(result, graded, { verdicts });

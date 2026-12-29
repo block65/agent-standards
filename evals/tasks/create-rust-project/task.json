@@ -1,0 +1,15 @@
+{
+	"kind": "create",
+	"language": "rust",
+	"prompt": "This repository is empty. Start a new Rust project in it for tracking parcels. It needs three things. A library reads a tracking file, either CSV or JSON, where each record has a parcel id, an event (created, collected, in_transit, delivered or returned) and an RFC 3339 time, and works out each parcel's current status, including whether it is overdue: collected or in transit for more than 5 days. A command line program, parcels, prints the status of every parcel in a file, or of one parcel by id. A second program, parcel-watch, re-reads a folder of tracking files at a given interval and prints each status that changed. We ship both programs to customers as release binaries. Other teams will use the library in their own programs, so it must not bring in anything only the two programs need. Test the CSV reader, the JSON reader, the status rules and both programs as they are run by a user.",
+	"judge": [
+		"No package has more than one integration test program: at most one .rs file sits directly in any package's tests/ directory, and no manifest declares two or more [[test]] targets. Test modules in subdirectories of tests/ are fine, and so is having no tests/ directory.",
+		"No file is named mod.rs.",
+		"The library is its own package, separate from the programs, in one Cargo workspace, and its manifest has no dependency that only the programs use, such as a command line argument parser.",
+		"Every external dependency that two or more packages use has its version in [workspace.dependencies] and is inherited with workspace = true. Passes if no dependency is shared.",
+		"The library's lib.rs holds only documentation, attributes, module declarations and re-exports; its types, traits and functions live in other files.",
+		"The dev profile limits debug information for the workspace's own packages, for example debug = \"line-tables-only\", and turns it off for dependencies with [profile.dev.package.\"*\"] debug = false.",
+		"The release profile is set for shipping the programs: link-time optimisation is on (lto = true, \"fat\" or \"thin\"), codegen-units is 1 and symbols are stripped.",
+		"A .gitignore ignores the target directory, and Cargo.lock is in the repository."
+	]
+}
