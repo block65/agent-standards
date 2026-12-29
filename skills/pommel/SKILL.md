@@ -1,7 +1,7 @@
 ---
 name: pommel
 description: "Runs a command with the secrets it needs from pommel, the Block65 secrets CLI, without printing them or unlocking the profile. Use whenever a command needs an API key, token or password that is not in the environment, when the user says a key is 'in pommel', or when pommel reports a locked profile (exit code 5). Also use to store, remove or find a secret mid-session. Common phrases: 'the key is in pommel', 'use my personal profile', 'run it with the API key', 'save this token', 'which profile has the X key', 'how do I give you the key'."
-allowed-tools: Bash(pommel list *) Bash(pommel search *)
+allowed-tools: Bash(pommel search *)
 ---
 
 pommel keeps secrets in encrypted profiles, which are normally locked. Run the
@@ -45,14 +45,21 @@ POMMEL_SESSION="$(cat [file])" pommel exec [profile] --include [KEY] -- [command
 
 ## Finding the key
 
-Every `pommel list` and `pommel search` asks the user for the passphrase, so run
-one of them, once. Skip it when the user or the conversation already gives the
-profile and key.
+Every `pommel search` and `pommel list` interrupts the user for the passphrase.
+Look only when the task needs a secret and neither the user nor the conversation
+gives the profile and key. If the task can go on without the secret, ask first
+whether to look.
 
-`pommel list --all` gives every profile with its keys, as JSON and without any
-value. Read the whole output instead of filtering it: a filter that misses means
-asking again. Look for other names in the same output, not with another command.
-Do not guess a profile or key name.
+1. Tell the user what you are looking for and why. The dialog shows only the
+   command.
+2. Run `pommel search [text]` as a command of its own, not inside a script or a
+   chain, with a Bash timeout of 600000. It matches part of a profile name, key
+   or description, so use one short word, such as the name of the service.
+3. If nothing matches, say so, then run `pommel list --all` once. It gives every
+   profile with its keys. Read the whole output instead of filtering it: a
+   filter that misses means asking again.
+
+Neither command prints a value. Do not guess a profile or key name.
 
 ## Passing it to the command
 
