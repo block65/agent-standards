@@ -21,6 +21,9 @@ just eval-skills                      # whether each skill fires when it should;
 `just eval` runs each task in `evals/tasks/` headless, three times bare and three
 times with the standards mounted (`--runs` changes the count), and scores the
 code with lint, tsc and a model judge.
+A task with `"language": "rust"` starts from an empty repository, and is scored
+with `cargo check`, its own tests, the size of `target` and the judge.
+`--standards [path]` tests a copy of the standards from another branch.
 Add a task when a review keeps catching the same mistake. Its prompt must not
 name the rule it tests.
 
