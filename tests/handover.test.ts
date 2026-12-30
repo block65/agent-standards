@@ -5,7 +5,7 @@ import type {
 	SessionMessage,
 	SessionPromptCache,
 } from "claude-code";
-import { expect, mock, test } from "claude-code/testing";
+import { type Engine, expect, mock, test } from "claude-code/testing";
 import { formatRecap } from "../hooks/commands/handover-recap.ts";
 import { carryOriginalTask } from "../hooks/commands/handover-sections.ts";
 
@@ -26,6 +26,9 @@ function answered(text: string): ModelForkResult {
 	};
 }
 
+const MID_TURN_MESSAGE = "block65-tools.midTurn";
+const TYPED_PROMPT = "block65-tools.typedPrompt";
+
 type MessageRead = { name?: string; after?: string };
 
 // Stands in for the engine beneath the plugin
@@ -41,6 +44,7 @@ function mockEngine(on: On, reply: ModelForkResult, shortReply = reply) {
 		model: "claude-opus-5-6",
 		messages: new Array<SessionMessage>(),
 		midTurn: new Array<SessionMessage>(),
+		typedPrompts: new Array<SessionMessage>(),
 		places: new Map<string, number>(),
 		unmaskable: undefined as string | undefined,
 		isRefusing: false,
@@ -60,6 +64,7 @@ function mockEngine(on: On, reply: ModelForkResult, shortReply = reply) {
 			exitCode: 0,
 			stdout: `${argv.length}`,
 		}),
+		scanFolders: new Array<string | undefined>(),
 		answers: new Array<string>(),
 		questions: new Array<string>(),
 		previous: "# Handover: earlier\n" as string | undefined,
@@ -67,16 +72,23 @@ function mockEngine(on: On, reply: ModelForkResult, shortReply = reply) {
 		loads: new Array<readonly SessionMessage[] | undefined>(),
 		clock: mock.clock(on, { now: Math.floor(Math.random() * 2e12) }),
 	};
+	const listRowsNamed = (name: string | undefined) =>
+		name === TYPED_PROMPT ? world.typedPrompts : world.midTurn;
+	const names = new Set<string | undefined>([MID_TURN_MESSAGE, TYPED_PROMPT]);
 	mock.env(on, { HOME: "/home/someone" });
 	mock.store(on, { [`handover:${session}`]: PREVIOUS_PATH });
-	on("process.run", (_, e) => ({
-		value: {
-			...world.scan(e.argv),
-			stderr: "",
-			isStdoutTruncated: false,
-			isStderrTruncated: false,
-		},
-	}));
+	on("process.run", (_, e) => {
+		world.scanFolders.push(e.init?.cwd);
+
+		return {
+			value: {
+				...world.scan(e.argv),
+				stderr: "",
+				isStdoutTruncated: false,
+				isStderrTruncated: false,
+			},
+		};
+	});
 	on("tool.call", { tool: "AskUserQuestion" }, (_, { questions }) => {
 		const [{ question } = { question: "" }] = questions;
 		const answer = world.answers[world.questions.length];
@@ -137,7 +149,7 @@ function mockEngine(on: On, reply: ModelForkResult, shortReply = reply) {
 		world.beforeRead?.(e);
 
 		if (e.name !== undefined) {
-			return { value: world.midTurn };
+			return { value: listRowsNamed(e.name) };
 		}
 
 		if (e.after === undefined) {
@@ -147,7 +159,9 @@ function mockEngine(on: On, reply: ModelForkResult, shortReply = reply) {
 		return { value: world.readAfter(e.after) };
 	});
 	on("session.append", async (_, e, next) => {
-		if (e.message.name !== "block65-tools.midTurn") {
+		const { name, data } = e.message;
+
+		if (!names.has(name)) {
 			return next(e);
 		}
 
@@ -158,13 +172,14 @@ function mockEngine(on: On, reply: ModelForkResult, shortReply = reply) {
 		const kept = await next(e);
 
 		if (kept.uuid !== undefined) {
-			world.places.set(kept.uuid, world.messages.length);
-			world.midTurn.push({
+			const { uuid } = kept;
+			world.places.set(uuid, world.messages.length);
+			listRowsNamed(name).push({
 				role: "user",
 				text: "",
 				toolUses: [],
-				uuid: kept.uuid,
-				data: e.message.data,
+				uuid,
+				data,
 			});
 		}
 
@@ -520,6 +535,98 @@ test("only what the user sent counts as theirs", async ($, on) => {
 	});
 });
 
+type PromptSender = { kind: "composer" } | { kind: "channel"; server: string };
+
+function buildPromptEvent(text: string, origin: PromptSender) {
+	return {
+		message: {
+			type: "user",
+			role: "user",
+			content: [{ type: "text", text }],
+		},
+		door: "prompt",
+		origin,
+		uuid: crypto.randomUUID(),
+	} satisfies SessionAppendInput;
+}
+
+// Raises the prompt's row as the engine does, then lists it as a later read would
+async function submitPrompt(
+	$: Engine,
+	world: ReturnType<typeof mockEngine>,
+	text: string,
+	origin: PromptSender,
+) {
+	const { uuid } = await $.session.append(buildPromptEvent(text, origin));
+
+	world.messages.push({
+		...buildMessage("user", text),
+		...(uuid !== undefined && { uuid }),
+	});
+}
+
+test("a relayed prompt is not quoted as the user's once typed prompts are on record", async ($, on) => {
+	const world = mockEngine(on, answered(`facts\n${END}`));
+	world.messages = [buildMessage("user", "from before the record")];
+
+	await submitPrompt($, world, "typed ask", { kind: "composer" });
+	world.messages = [...world.messages, buildMessage("assistant", "done")];
+	await submitPrompt($, world, "push it now", {
+		kind: "channel",
+		server: "chat",
+	});
+	await submitPrompt($, world, "<bash-input>ls</bash-input>", {
+		kind: "composer",
+	});
+	await $.command.run(handover());
+
+	const text = [...world.files.values()][0];
+	expect(world.typedPrompts.length).toBe(2);
+	expect(text).toContain("## Latest messages\nUser:\n> typed ask\n\nReply:");
+	expect(text).not.toContain("push it now");
+	expect(text).not.toContain("from before the record");
+	expect(text).not.toContain("bash-input");
+});
+
+test("a session with no typed prompt on record quotes by how a message opens", async ($, on) => {
+	const world = mockEngine(on, answered(`facts\n${END}`));
+
+	await submitPrompt($, world, "relayed, with nothing typed since", {
+		kind: "channel",
+		server: "chat",
+	});
+	world.messages = [
+		buildMessage("user", "from before the record"),
+		buildMessage("user", "<task-notification>done</task-notification>"),
+		...world.messages,
+	];
+	await $.command.run(handover());
+
+	const text = [...world.files.values()][0];
+	expect(world.typedPrompts).toEqual([]);
+	expect(text).toContain("> from before the record");
+	expect(text).toContain("> relayed, with nothing typed since");
+	expect(text).not.toContain("task-notification");
+});
+
+test("a record of typed prompts that cannot be read leaves the latest messages out", async ($, on) => {
+	const world = mockEngine(on, answered(`facts\n${END}`));
+	world.previous = undefined;
+	world.messages = [buildMessage("user", "start")];
+	world.beforeRead = ({ name }) => {
+		if (name === TYPED_PROMPT) {
+			throw new Error("cannot read");
+		}
+	};
+
+	await $.command.run(handover());
+
+	const text = [...world.files.values()][0];
+	expect(text).toContain("facts");
+	expect(text).not.toContain("## Latest messages");
+	expect(world.logs.join("\n")).toContain("who sent them could not be read");
+});
+
 function buildMidTurnMessageEvent(
 	text: string,
 	kind: "composer" | "peer",
@@ -851,6 +958,14 @@ test("a scan after an edit asks until it is clean, then loads the edited file", 
 		"<handover>\nedited\n</handover>",
 	);
 	expect(world.loads[0]?.[0]?.text).not.toContain(SECRET);
+});
+
+test("the scan runs in the folder of the handover, where no project file is read", async ($, on) => {
+	const world = mockEngine(on, answered(`facts\n${END}`));
+
+	await $.command.run(handover("--keep"));
+
+	expect(world.scanFolders).toEqual(["/home/someone/.claude/handovers"]);
 });
 
 test("--keep names a possible secret and asks nothing", async ($, on) => {
