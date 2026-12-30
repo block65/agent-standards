@@ -67,7 +67,7 @@ JUDGE_ADVICE = (
 STATE_MAX_AGE = 7 * 24 * 3600
 
 
-def state_dir() -> str | None:
+def ensure_private_state_dir() -> str | None:
     """Per user and private: the edited list names files, and a shared temp dir
     lets anyone else plant the path first. None when that cannot be had."""
     path = os.path.join(tempfile.gettempdir(), f"diff-check-{os.getuid()}")
@@ -84,7 +84,7 @@ def state_dir() -> str | None:
 
 
 def state_path(session: str, suffix: str) -> str | None:
-    base = state_dir()
+    base = ensure_private_state_dir()
     if base is None:
         return None
     return os.path.join(base, f"{session}.{suffix}")
@@ -94,7 +94,7 @@ def prune_state() -> None:
     """Drop stale sessions' files, and the world-readable ones earlier versions
     left directly in the temp dir once those sessions are stale too."""
     cutoff = time.time() - STATE_MAX_AGE
-    base = state_dir()
+    base = ensure_private_state_dir()
     stale = glob.glob(os.path.join(tempfile.gettempdir(), "diff-check-*.edited"))
     stale += glob.glob(os.path.join(tempfile.gettempdir(), "diff-check-*.blocked"))
     for path in stale:
@@ -114,7 +114,7 @@ def prune_state() -> None:
             pass
 
 
-def edited_files(session: str) -> set[str]:
+def read_edited_paths(session: str) -> set[str]:
     path = state_path(session, "edited")
     if path is None:
         return set()
@@ -155,7 +155,7 @@ def repo_root(cwd: str) -> str | None:
     return os.path.realpath(proc.stdout.strip())
 
 
-def inside_repo(cwd: str, path: str) -> str | None:
+def convert_to_repo_relative_path(cwd: str, path: str) -> str | None:
     """The repo-relative path, or None when the file lives outside the repo."""
     try:
         rel = os.path.relpath(path, cwd)
@@ -166,7 +166,7 @@ def inside_repo(cwd: str, path: str) -> str | None:
     return rel
 
 
-def findings(root: str, only: set[str]) -> list[dict]:
+def run_diff_check(root: str, only: set[str]) -> list[dict]:
     """Findings in the given repo-relative paths. Never let a check break the
     session: any failure here reports nothing."""
     if not only:
@@ -193,11 +193,11 @@ def findings(root: str, only: set[str]) -> list[dict]:
         return []
 
 
-def flags(items: list[dict]) -> list[dict]:
+def select_findings_to_fix(items: list[dict]) -> list[dict]:
     return [f for f in items if f["disposition"] == "flag"]
 
 
-def judges(items: list[dict]) -> list[dict]:
+def select_findings_to_judge(items: list[dict]) -> list[dict]:
     return [
         f
         for f in items
@@ -209,7 +209,7 @@ def judges(items: list[dict]) -> list[dict]:
     ]
 
 
-def rows(items: list[dict]) -> list[str]:
+def format_findings(items: list[dict]) -> list[str]:
     lines = []
     for item in items[:MAX_REPORTED]:
         head = item["snippet"].splitlines()[0]
@@ -226,11 +226,11 @@ def describe(flagged: list[dict], judgeable: list[dict] = ()) -> str:
         lines.append(
             f"diff-check: {len(flagged)} flagged in files you edited this session."
         )
-        lines.extend(rows(flagged))
+        lines.extend(format_findings(flagged))
         lines.append(ADVICE)
     if judgeable:
         lines.append(f"diff-check: {len(judgeable)} to rate, not blocking.")
-        lines.extend(rows(judgeable))
+        lines.extend(format_findings(judgeable))
         lines.append(JUDGE_ADVICE)
     return "\n".join(lines)
 
@@ -276,12 +276,12 @@ def main() -> int:
             return 0
         # Absolute, so an edit still attributes if the session's cwd moves.
         edited = os.path.realpath(os.path.join(cwd, edited))
-        target = inside_repo(root, edited)
+        target = convert_to_repo_relative_path(root, edited)
         if target is None:
             return 0
         record_edit(session, edited)
-        mine = findings(root, {target})
-        flagged, judged = flags(mine), judges(mine)
+        mine = run_diff_check(root, {target})
+        flagged, judged = select_findings_to_fix(mine), select_findings_to_judge(mine)
         if flagged or judged:
             emit_context(event, flagged, judged)
         return 0
@@ -294,14 +294,14 @@ def main() -> int:
     prune_state()
     touched = {
         rel
-        for rel in (inside_repo(root, p) for p in edited_files(session))
+        for rel in (convert_to_repo_relative_path(root, p) for p in read_edited_paths(session))
         if rel is not None
     }
     if not touched:
         return 0
 
     # Stop is the blocking event, so only what the text alone decides reaches it.
-    items = flags(findings(root, touched))
+    items = select_findings_to_fix(run_diff_check(root, touched))
     if not items:
         return 0
 

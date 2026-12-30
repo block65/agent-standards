@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from typing import NoReturn
 
 
-def chdir_to_repo_for(file: str) -> str:
+def chdir_to_parent_dir(file: str) -> str:
     """Resolve `file` to absolute, chdir to its directory, and return the absolute path.
 
     Lets the script work regardless of the caller's cwd: all subsequent `git`
@@ -141,7 +141,7 @@ def in_ranges(line: int, ranges: list[tuple[int, int]]) -> bool:
     return any(lo <= line <= hi for lo, hi in ranges)
 
 
-def resolve_selection(
+def resolve_hunk_selection(
     hunks: list[Hunk], wanted: set[int]
 ) -> tuple[list[tuple[int, int]], list[tuple[int, int]], int]:
     """Map wanted 1-based hunk indices (U0 numbering) to new-side ranges for
@@ -433,7 +433,7 @@ def list_lines(file: str, *, staged: bool) -> None:
         print(f'line {idx}: {addr:<8} {verb}  hunk {cl.hunk}  "{text}"')
 
 
-def stage(file: str, indices: list[str], *, unstage: bool, by_line: bool) -> None:
+def stage_or_unstage(file: str, indices: list[str], *, unstage: bool, by_line: bool) -> None:
     header, hunks = read_hunks(file, staged=unstage, context=None)
 
     unit = "line" if by_line else "hunk"
@@ -444,7 +444,7 @@ def stage(file: str, indices: list[str], *, unstage: bool, by_line: bool) -> Non
     if by_line:
         new_ranges, old_ranges, total = resolve_line_selection(changed, wanted)
     else:
-        new_ranges, old_ranges, total = resolve_selection(hunks_u0, wanted)
+        new_ranges, old_ranges, total = resolve_hunk_selection(hunks_u0, wanted)
     if not new_ranges and not old_ranges:
         die(f"no {unit}s matched {' '.join(indices)} (file has {total} {unit}s)")
     if max(wanted) > total:
@@ -492,7 +492,7 @@ def main(argv: list[str]) -> None:
         if len(rest) != 1:
             usage()
         lister = list_hunks if mode == "--list-hunks" else list_lines
-        lister(chdir_to_repo_for(rest[0]), staged=staged)
+        lister(chdir_to_parent_dir(rest[0]), staged=staged)
         return
 
     unstage = by_line = False
@@ -504,7 +504,7 @@ def main(argv: list[str]) -> None:
         argv = argv[1:]
     if len(argv) < 2:
         usage()
-    stage(chdir_to_repo_for(argv[0]), argv[1:], unstage=unstage, by_line=by_line)
+    stage_or_unstage(chdir_to_parent_dir(argv[0]), argv[1:], unstage=unstage, by_line=by_line)
 
 
 if __name__ == "__main__":
