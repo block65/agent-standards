@@ -47,7 +47,7 @@ export function dropSections(handover: string, headings: readonly string[]) {
 		.join("");
 }
 
-function insertFirst(handover: string, section: string) {
+function insertBeforeSections(handover: string, section: string) {
 	const start = handover.search(/^## /m);
 
 	return start === -1
@@ -68,7 +68,7 @@ export function carryOriginalTask(handover: string, previous = "") {
 	const [heading] = task.split("\n", 1);
 	const quoted = getBody(task).replaceAll(/^(?!>)/gm, "> ");
 
-	return insertFirst(
+	return insertBeforeSections(
 		dropSections(handover, [ORIGINAL_TASK]),
 		`${heading}\n${quoted}\n\n`,
 	);

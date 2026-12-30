@@ -10,33 +10,33 @@ const TURN_CHARS = 4000;
 // A longer text makes $.session.redact reject
 const REDACT_CHARS = 100_000;
 
-function hasText(message: SessionMessage, role: SessionMessage["role"]) {
+function hasRoleAndText(message: SessionMessage, role: SessionMessage["role"]) {
 	return message.role === role && message.text.trim() !== "";
 }
 
 // A message kept during a turn is known to be typed, even if it opens like an injected one
-function isTyped(message: SessionMessage) {
+function isTypedByUser(message: SessionMessage) {
 	return (
-		hasText(message, "user") &&
+		hasRoleAndText(message, "user") &&
 		(message.name === MID_TURN || !isInjected(message.text))
 	);
 }
 
 function listRecentTurns(messages: readonly SessionMessage[]) {
-	const asks = messages.filter((message) => isTyped(message));
+	const asks = messages.filter((message) => isTypedByUser(message));
 
 	return asks.slice(-RECENT_TURNS).map((ask) => {
 		const next = asks[asks.indexOf(ask) + 1];
 		const end = next ? messages.indexOf(next) : messages.length;
 		const reply = messages
 			.slice(messages.indexOf(ask), end)
-			.findLast((message) => hasText(message, "assistant"));
+			.findLast((message) => hasRoleAndText(message, "assistant"));
 
 		return { ask, reply };
 	});
 }
 
-async function quote($: EngineInterface, speaker: string, text: string) {
+async function maskAndQuote($: EngineInterface, speaker: string, text: string) {
 	try {
 		const masked = await $.session.redact(text.slice(0, REDACT_CHARS));
 		const kept = keepStart(masked.trim(), TURN_CHARS);
@@ -69,8 +69,8 @@ export async function formatRecentTurns(
 ) {
 	const quoted = await Promise.all(
 		listRecentTurns(messages).map(async ({ ask, reply }) => {
-			const user = await quote($, "User", ask.text);
-			const answer = reply && (await quote($, "Reply", reply.text));
+			const user = await maskAndQuote($, "User", ask.text);
+			const answer = reply && (await maskAndQuote($, "Reply", reply.text));
 
 			return user && answer ? `${user}\n\n${answer}` : user;
 		}),

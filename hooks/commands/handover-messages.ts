@@ -20,7 +20,10 @@ function parseDelivery({ content }: SessionAppendMessage) {
 		.replace(NOTE, "$1");
 }
 
-async function keepMidTurn($: EngineInterface, message: SessionAppendMessage) {
+async function saveMidTurnMessage(
+	$: EngineInterface,
+	message: SessionAppendMessage,
+) {
 	try {
 		const kept = await $.session.append({
 			message: {
@@ -56,7 +59,7 @@ export function registerMidTurnMessages(on: On) {
 		const kept = await next(e);
 
 		if (isTypedMidTurn(e) && kept.message) {
-			await keepMidTurn($, kept.message);
+			await saveMidTurnMessage($, kept.message);
 		}
 
 		return kept;
@@ -64,7 +67,7 @@ export function registerMidTurnMessages(on: On) {
 }
 
 // Undefined once a compaction or a rewind has left the row behind
-async function findPlace(
+async function findInsertIndex(
 	$: EngineInterface,
 	uuid: string | undefined,
 	total: number,
@@ -86,11 +89,11 @@ async function placeMidTurn(
 
 	const typed = await Promise.all(
 		rows.map(async ({ uuid, data }) => ({
-			place: await findPlace($, uuid, messages.length),
+			place: await findInsertIndex($, uuid, messages.length),
 			text: typeof data === "string" ? data : "",
 		})),
 	);
-	const findTyped = (index: number) =>
+	const listMidTurnMessages = (index: number) =>
 		typed
 			.filter(({ place }) => place === index)
 			.map(({ text }): SessionMessage => ({
@@ -101,8 +104,11 @@ async function placeMidTurn(
 			}));
 
 	return [
-		...messages.flatMap((message, index) => [...findTyped(index), message]),
-		...findTyped(messages.length),
+		...messages.flatMap((message, index) => [
+			...listMidTurnMessages(index),
+			message,
+		]),
+		...listMidTurnMessages(messages.length),
 	];
 }
 

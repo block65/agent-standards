@@ -11,7 +11,7 @@ import { formatRecap } from "./handover-recap.ts";
 import { formatRecentTurns } from "./handover-recent.ts";
 import {
 	confirmClear,
-	formatNextStep,
+	formatClearStatus,
 	formatScan,
 	logScanFailure,
 	scanForSecrets,
@@ -340,7 +340,7 @@ async function writeHandover($: EngineInterface, params: WriteHandoverParams) {
 	};
 }
 
-async function replaceConversation(
+async function replaceWithHandover(
 	$: EngineInterface,
 	path: string,
 	handover: string,
@@ -385,7 +385,7 @@ async function clearOnceConfirmed(
 
 		// Read back, since the user may have edited the file
 		const handover = await $.fs.read(path);
-		await replaceConversation($, path, handover.trimEnd());
+		await replaceWithHandover($, path, handover.trimEnd());
 		logScanFailure($, scan);
 	} catch (err) {
 		// NOTE: the handover is already saved, so the user can still /clear and read the file
@@ -452,7 +452,7 @@ export function registerHandover(on: On) {
 		$.clock.after(200, () => clearOnceConfirmed($, path, scan));
 
 		return {
-			text: `Handover written to ${path}. ${formatNextStep(scan)} ${notes}`,
+			text: `Handover written to ${path}. ${formatClearStatus(scan)} ${notes}`,
 			isTextDisplayOnly: true,
 		};
 	});

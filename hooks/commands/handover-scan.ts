@@ -63,7 +63,7 @@ export function logScanFailure($: EngineInterface, scan: SecretScan) {
 	}
 }
 
-export function formatNextStep({ secrets }: SecretScan) {
+export function formatClearStatus({ secrets }: SecretScan) {
 	return secrets.length > 0
 		? "Nothing cleared yet."
 		: "Clearing the conversation to it.";
