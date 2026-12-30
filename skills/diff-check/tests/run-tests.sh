@@ -14,7 +14,8 @@ FAIL=0
 
 run_test() {
   local name="$1"
-  local dir="/tmp/diff-check-test-$$"
+  local dir
+  dir=$(mktemp -d)
   shift
 
   "$SETUP" "$dir" > /dev/null 2>&1
