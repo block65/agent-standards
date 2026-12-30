@@ -91,6 +91,11 @@ yes. Then run the project's upload command on each file and embed the URL as
 the standard's Attachments section says. With no yes, or no upload command,
 transcribe the media into Evidence.
 
+An issue body or comment in a public repository is public too. Whatever the
+text comes from (a screenshot, a log, the report), write a placeholder such as
+`[token]` in place of each password, token, key and private email address or
+URL, and say what was left out.
+
 ## Output
 
 On create: the issue URL, its title, the labels applied, and any configured
