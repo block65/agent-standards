@@ -110,28 +110,31 @@ async function askToClear($: EngineInterface, path: string, scan: SecretScan) {
 	}
 }
 
-// Lets the user fix the file or accept a false positive
+// A failed scan proves nothing, and leaves the known secrets standing
+async function rescan($: EngineInterface, path: string, scan: SecretScan) {
+	const next = await scanForSecrets($, path);
+
+	return next.failure ? { ...scan, failure: next.failure } : next;
+}
+
+// Lets the user fix the file or accept a false positive. Returns the latest
+// scan when the conversation may be cleared, and undefined when it is kept
 export async function confirmClear(
 	$: EngineInterface,
 	path: string,
 	scan: SecretScan,
-): Promise<boolean> {
+): Promise<SecretScan | undefined> {
 	if (!requiresAnswer(scan)) {
-		return true;
+		return scan;
 	}
 
 	const answer = await askToClear($, path, scan);
 
-	if (answer !== SCAN_AGAIN) {
-		return answer === CLEAR_ANYWAY;
+	if (answer === SCAN_AGAIN) {
+		const next = await rescan($, path, scan);
+
+		return confirmClear($, path, next);
 	}
 
-	const next = await scanForSecrets($, path);
-
-	// A failed scan proves nothing, and leaves the known secrets standing
-	return confirmClear(
-		$,
-		path,
-		next.failure ? { ...scan, failure: next.failure } : next,
-	);
+	return answer === CLEAR_ANYWAY ? scan : undefined;
 }

@@ -1010,6 +1010,22 @@ test("a scan that ran and failed asks before anything is cleared", async ($, on)
 	expect(world.loads).toEqual([]);
 });
 
+test("a clean second scan leaves no notice of the first one failing", async ($, on) => {
+	const world = mockEngine(on, answered(`facts\n${END}`));
+	world.scan = () =>
+		world.questions.length === 0
+			? { exitCode: 1, stdout: "" }
+			: { exitCode: 0, stdout: "" };
+	world.answers = ["Scan again"];
+
+	await $.command.run(handover());
+	await world.clock.advance(200);
+
+	expect(world.questions.length).toBe(1);
+	expect(world.loads.length).toBe(1);
+	expect(world.logs.join("\n")).not.toContain("Not checked for secrets");
+});
+
 test("a failed second scan does not count as clean", async ($, on) => {
 	const world = mockEngine(on, answered(`facts\n${END}`));
 	world.scan = (argv) =>

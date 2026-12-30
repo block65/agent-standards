@@ -381,7 +381,9 @@ async function clearOnceConfirmed(
 	scan: SecretScan,
 ) {
 	try {
-		if (!(await confirmClear($, path, scan))) {
+		const confirmed = await confirmClear($, path, scan);
+
+		if (confirmed === undefined) {
 			$.ui.log(`Conversation not cleared. The handover is in ${path}`);
 
 			return;
@@ -390,7 +392,7 @@ async function clearOnceConfirmed(
 		// Read back, since the user may have edited the file
 		const handover = await $.fs.read(path);
 		await replaceWithHandover($, path, handover.trimEnd());
-		logScanFailure($, scan);
+		logScanFailure($, confirmed);
 	} catch (err) {
 		// NOTE: the handover is already saved, so the user can still /clear and read the file
 		const reason = err instanceof Error ? err.message : "unknown error";
