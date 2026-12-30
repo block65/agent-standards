@@ -21,16 +21,20 @@ function listHits(stdout: string) {
 }
 
 async function runGitleaks($: EngineInterface, path: string) {
-	const { exitCode, stdout } = await $.process.run([
-		"gitleaks",
-		"dir",
-		path,
-		"--redact=100",
-		"--no-banner",
-		"--no-color",
-		"--verbose",
-		`--exit-code=${HIT_EXIT_CODE}`,
-	]);
+	const { exitCode, stdout } = await $.process.run(
+		[
+			"gitleaks",
+			"dir",
+			path,
+			"--redact=100",
+			"--no-banner",
+			"--no-color",
+			"--verbose",
+			`--exit-code=${HIT_EXIT_CODE}`,
+		],
+		// gitleaks obeys a .gitleaksignore in its working folder, and the project could hold one
+		{ cwd: path.slice(0, path.lastIndexOf("/")) },
+	);
 
 	if (exitCode === HIT_EXIT_CODE) {
 		return { secrets: listHits(stdout) };
