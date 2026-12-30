@@ -142,13 +142,12 @@ def in_ranges(line: int, ranges: list[tuple[int, int]]) -> bool:
 
 
 def resolve_selection(
-    diff_u0: str, wanted: set[int]
+    hunks: list[Hunk], wanted: set[int]
 ) -> tuple[list[tuple[int, int]], list[tuple[int, int]], int]:
     """Map wanted 1-based hunk indices (U0 numbering) to new-side ranges for
     modifications/additions and old-side ranges for pure deletions, which have
     no new-side line to match against. Geometry, not hunk identity — so it stays
     correct no matter how the U3 patch diff later merges these hunks."""
-    _, hunks = parse_diff(diff_u0)
     new_ranges: list[tuple[int, int]] = []
     old_ranges: list[tuple[int, int]] = []
     for idx, h in enumerate(hunks, start=1):
@@ -169,14 +168,13 @@ class ChangedLine:
     text: str
 
 
-def collect_changed_lines(diff_u0: str) -> list[ChangedLine]:
+def collect_changed_lines(hunks: list[Hunk]) -> list[ChangedLine]:
     """Every changed line in the file, numbered in diff order.
 
     A U0 diff has no context lines, so this is exactly the set of lines a
     caller can select. Each line is addressed on the side it exists: an
     addition by its new-side number, a deletion by its old-side number.
     """
-    _, hunks = parse_diff(diff_u0)
     changed: list[ChangedLine] = []
     for hunk_idx, h in enumerate(hunks, start=1):
         new_line, old_line = h.new_start, h.old_start
@@ -195,14 +193,13 @@ def collect_changed_lines(diff_u0: str) -> list[ChangedLine]:
 
 
 def resolve_line_selection(
-    diff_u0: str, wanted: set[int]
+    changed: list[ChangedLine], wanted: set[int]
 ) -> tuple[list[tuple[int, int]], list[tuple[int, int]], int]:
     """Map wanted 1-based line indices to single-line ranges on their own side.
 
     Unlike hunk selection, a deletion never reaches new_ranges — see the
     strict_sides note in build_patch.
     """
-    changed = collect_changed_lines(diff_u0)
     new_ranges: list[tuple[int, int]] = []
     old_ranges: list[tuple[int, int]] = []
     for idx, cl in enumerate(changed, start=1):
@@ -215,14 +212,13 @@ def resolve_line_selection(
     return new_ranges, old_ranges, len(changed)
 
 
-def warn_split_modifications(diff_u0: str, wanted: set[int]) -> None:
+def warn_split_modifications(changed: list[ChangedLine], wanted: set[int]) -> None:
     """Flag a selection that takes part of a modification.
 
     A changed line is a "-"/"+" pair. Staging one side alone is legal and
     occasionally wanted, but it leaves both the old and the new line in the
     index, so say so rather than let it pass silently.
     """
-    changed = collect_changed_lines(diff_u0)
     by_hunk: dict[int, list[int]] = {}
     for idx, cl in enumerate(changed, start=1):
         by_hunk.setdefault(cl.hunk, []).append(idx)
@@ -262,7 +258,8 @@ def parse_index_args(args: list[str], *, unit: str) -> set[int]:
 
 
 def build_patch(
-    diff: str,
+    header: list[str],
+    hunks: list[Hunk],
     new_ranges: list[tuple[int, int]],
     old_ranges: list[tuple[int, int]],
     *,
@@ -282,7 +279,6 @@ def build_patch(
     separately, and that same fallback would drag in the deletion paired with a
     selected addition — so under strict_sides a deletion matches old_ranges only.
     """
-    header, hunks = parse_diff(diff)
     # A mode change is not part of any hunk, so selecting hunks never takes it.
     header = [l for l in header if not l.startswith(("old mode ", "new mode "))]
     out: list[str] = []
@@ -376,7 +372,7 @@ def mode_change(header: list[str]) -> str | None:
     return f"{old} -> {new}" if old and new else None
 
 
-def read_hunks(file: str, *, staged: bool, context: int | None) -> tuple[str, list[str], list[Hunk]]:
+def read_hunks(file: str, *, staged: bool, context: int | None) -> tuple[list[str], list[Hunk]]:
     """Read the diff and stop with a reason when it has no hunks to select."""
     diff = read_diff(file, staged=staged, context=context)
     if not diff:
@@ -392,7 +388,7 @@ def read_hunks(file: str, *, staged: bool, context: int | None) -> tuple[str, li
             die(f"{file} has only a mode change ({mode}), which is not a hunk;"
                 " use `git update-index --chmod`")
         die(f"no hunks in the diff of {file}")
-    return diff, header, hunks
+    return header, hunks
 
 
 def note_mode_change(header: list[str], file: str) -> None:
@@ -406,7 +402,7 @@ def note_mode_change(header: list[str], file: str) -> None:
 
 
 def list_hunks(file: str, *, staged: bool) -> None:
-    _, header, hunks = read_hunks(file, staged=staged, context=0)
+    header, hunks = read_hunks(file, staged=staged, context=0)
     note_mode_change(header, file)
     for idx, h in enumerate(hunks, start=1):
         adds = dels = 0
@@ -427,9 +423,9 @@ def list_hunks(file: str, *, staged: bool) -> None:
 
 
 def list_lines(file: str, *, staged: bool) -> None:
-    diff, header, _ = read_hunks(file, staged=staged, context=0)
+    header, hunks = read_hunks(file, staged=staged, context=0)
     note_mode_change(header, file)
-    changed = collect_changed_lines(diff)
+    changed = collect_changed_lines(hunks)
     for idx, cl in enumerate(changed, start=1):
         text = cl.text if len(cl.text) <= 80 else cl.text[:77] + "..."
         verb = "add" if cl.side == "+" else "del"
@@ -438,25 +434,26 @@ def list_lines(file: str, *, staged: bool) -> None:
 
 
 def stage(file: str, indices: list[str], *, unstage: bool, by_line: bool) -> None:
-    diff, header, _ = read_hunks(file, staged=unstage, context=None)
+    header, hunks = read_hunks(file, staged=unstage, context=None)
 
     unit = "line" if by_line else "hunk"
     wanted = parse_index_args(indices, unit=unit)
 
-    diff_u0 = read_diff(file, staged=unstage, context=0)
+    _, hunks_u0 = parse_diff(read_diff(file, staged=unstage, context=0))
+    changed = collect_changed_lines(hunks_u0)
     if by_line:
-        new_ranges, old_ranges, total = resolve_line_selection(diff_u0, wanted)
+        new_ranges, old_ranges, total = resolve_line_selection(changed, wanted)
     else:
-        new_ranges, old_ranges, total = resolve_selection(diff_u0, wanted)
+        new_ranges, old_ranges, total = resolve_selection(hunks_u0, wanted)
     if not new_ranges and not old_ranges:
         die(f"no {unit}s matched {' '.join(indices)} (file has {total} {unit}s)")
     if max(wanted) > total:
         beyond = " ".join(str(i) for i in sorted(wanted) if i > total)
         print(f"note: ignoring {unit}s past the end of the file: {beyond}", file=sys.stderr)
     if by_line:
-        warn_split_modifications(diff_u0, wanted)
+        warn_split_modifications(changed, wanted)
 
-    patch = build_patch(diff, new_ranges, old_ranges, unstage=unstage, strict_sides=by_line)
+    patch = build_patch(header, hunks, new_ranges, old_ranges, unstage=unstage, strict_sides=by_line)
     if patch is None:
         die(f"no {unit}s matched {' '.join(indices)} in {file}")
 

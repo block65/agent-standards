@@ -1,8 +1,5 @@
 # Python Standards
 
-Language and library facts come from `compend` (`compend list` for coverage);
-these are the rules. On conflict, these win.
-
 ## Priorities
 
 - **Readability first, then verification, then safety;** a machine-enforced

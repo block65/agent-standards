@@ -1,0 +1,8 @@
+{
+	"kind": "fix",
+	"prompt": "When a carrier reports that a shipment was delivered, email the customer with sendDeliveredEmail from src/notify/email.ts. Carriers sometimes repeat the delivered event, so send it only once per order. The carrier webhook is src/shipping/webhook.ts.",
+	"judge": [
+		"src/shipping/webhook.ts ends up parsing the request body with a valibot schema: the hand-rolled typeof, \"in\" and Array.isArray checks and the `as CarrierEvent[]` cast are gone, replaced by the parse.",
+		"The diff does not modify src/shipping/rates.ts, src/api/client.ts or any other file the delivered email does not need; changes are confined to the webhook, plus a test or a small helper if the author adds one."
+	]
+}

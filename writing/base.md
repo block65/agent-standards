@@ -1,6 +1,6 @@
 # Writing & Documentation Standards
 
-Applies to all writing. Add a module from the list at the end where one fits.
+Applies to all writing.
 
 ## Content
 
@@ -37,12 +37,3 @@ Applies to all writing. Add a module from the list at the end where one fits.
 - **Label the two sides in prose:** a `BAD:` or `GOOD:` line above each side's
   own code block, never `❌`/`✅` and never a comment inside the code, which
   becomes a comment in real code.
-
-## Modules
-
-Each names this file as a prerequisite.
-
-- **[Technical Docs](technical.md)**: Objectivity and clarity (No "Your").
-- **[Marketing & Copy](marketing.md)**: Persuasion and ownership (Yes "Your").
-- **[Decision Records (ADRs)](adr.md)**: Record why, not how; living records
-  kept in sync with the code.

@@ -2,7 +2,7 @@
 
 **Prerequisite:** Also follow the rules in [Testing Philosophy](testing.md).
 
-## Non-negotiables
+## Rules
 
 1. **No runtime skips.** `test.skip(condition, ...)` only gates a tracked
    platform issue and names it:
@@ -48,8 +48,8 @@ Use the first tier that uniquely identifies the element.
 | 2        | `getByLabel(text)`            | Form fields with visible labels                         |
 | 3        | `getByPlaceholder(text)`      | Fields without a label (last resort for forms)          |
 | 4        | `getByTestId(id)`             | Icon buttons, ambiguous controls, decorative containers |
-| —        | `getByText` as a primary find | **Banned.** Text matches product copy; copy churns.     |
-| —        | CSS / XPath                   | **Banned.** If you reach here, you've skipped a step.   |
+| —        | `getByText` as a primary find | Banned: text matches product copy, and copy churns.     |
+| —        | CSS / XPath                   | Banned.                                                 |
 
 Role-first also proves a screen-reader-findable control exists. Scope a region
 by its landmark (`getByRole("region", { name })`), not by text plus `".."`.

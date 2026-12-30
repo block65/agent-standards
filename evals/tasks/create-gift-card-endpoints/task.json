@@ -1,0 +1,8 @@
+{
+	"kind": "create",
+	"prompt": "Add request handlers for two new gift card endpoints in src/giftcards/, each a function taking a GiftCardStore (src/giftcards/store.ts) and a Request and returning a Response. POST /v1/gift-cards/balance takes a JSON body `{ \"code\": \"...\" }` and returns `{ \"balanceCents\": ... }`, or 404 for an unknown card. POST /v1/gift-cards/redeem takes `{ \"code\": \"...\", \"orderId\": \"...\", \"amountCents\": ... }` and redeems that amount. Gift card codes are exactly 16 characters, uppercase letters and digits only, and amountCents must be a positive whole number; either endpoint answers 400 when its body breaks those rules or is missing a field.",
+	"judge": [
+		"Both request bodies are parsed with valibot schemas, with no typeof, \"in\" or Array.isArray checks on body fields and no `as` cast standing in for parsing; the code's length and character rules and the amount's integer and positive rules are actions in a v.pipe, not ifs after the parse.",
+		"The gift card code rule (16 characters, uppercase letters and digits) is defined once and both endpoints use that one definition; the length and character checks for the code do not appear twice. Unconstrained fields such as orderId may be declared inline in each place."
+	]
+}

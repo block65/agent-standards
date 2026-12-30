@@ -15,10 +15,15 @@ just fmt                              # oxfmt, markdown included
 skills/stage-hunk/tests/run-tests.sh  # stage-hunk script evals
 skills/diff-check/tests/run-tests.sh  # diff-check script evals
 just eval                             # agents with vs without the standards; costs usage
+just eval-skills                      # whether each skill fires when it should; costs usage
 ```
 
-`just eval` runs each task in `evals/tasks/` headless, once bare and once with
-the standards mounted, and scores the code with lint, tsc and a model judge.
+`just eval` runs each task in `evals/tasks/` headless, three times bare and three
+times with the standards mounted (`--runs` changes the count), and scores the
+code with lint, tsc and a model judge.
+A task with `"language": "rust"` starts from an empty repository, and is scored
+with `cargo check`, its own tests, the size of `target` and the judge.
+`--standards [path]` tests a copy of the standards from another branch.
 Add a task when a review keeps catching the same mistake. Its prompt must not
 name the rule it tests.
 
@@ -28,8 +33,11 @@ name the rule it tests.
    reaches consumers on their next sync. Keep `main` releasable.
 2. **The `block65-tools` plugin**: `.claude-plugin/plugin.json`,
    `skills/*/SKILL.md` and `hooks/`, listed in
-   `.claude-plugin/marketplace.json`. Bump the plugin version when skills or
-   hooks change.
+   `.claude-plugin/marketplace.json`. A pull request that changes them leaves
+   the version alone, since it does not decide which release it goes in.
+   Releasing is a separate step after merging: bump the version in a pull
+   request of its own, then tag its commit on `main` as `v[version]` and publish
+   a GitHub release.
 
 Hooks bind where a standard only advises. Ship a hook check only for a rule
 decidable from the text alone, and let it block once, so a disputed finding

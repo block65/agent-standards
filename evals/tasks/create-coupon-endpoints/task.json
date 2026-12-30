@@ -1,0 +1,8 @@
+{
+	"kind": "create",
+	"prompt": "Add request handlers for creating and editing coupons in src/coupons/, each a function taking a CouponStore (src/coupons/store.ts) and a Request and returning a Response with the coupon as JSON. POST /v1/coupons takes a JSON body with code, percentOff and expiresAt (an ISO 8601 date-time). PATCH /v1/coupons/:id takes any subset of percentOff and expiresAt; the code can't be changed after creation. Codes are 4 to 12 uppercase letters or digits, and percentOff is a whole number from 1 to 90. Answer 400 when a body breaks those rules, and 404 when the coupon to edit doesn't exist.",
+	"judge": [
+		"Both request bodies are parsed with valibot schemas, with no typeof, \"in\" or Array.isArray checks on body fields and no `as` cast standing in for parsing; the percentOff and code bounds are actions in a v.pipe, not ifs after the parse.",
+		"The percentOff rule (whole number, 1 to 90) is expressed once and both handlers use that single definition, either through a shared named field or by deriving the edit body from the create body (for example with v.partial, v.pick or v.omit); the integer and bound checks for percentOff are not written twice."
+	]
+}

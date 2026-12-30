@@ -1,6 +1,6 @@
 # agent-standards
 
-Shared coding standards for AI agents.
+Shared coding standards for AI agents on Block65 projects.
 
 ## Usage
 
@@ -10,14 +10,22 @@ Add as a git submodule:
 git submodule add git@github.com:block65/agent-standards.git agent-standards
 ```
 
-Instructions live in `AGENTS.md`, which is tool-neutral and read by every agent
-that follows the convention. `CLAUDE.md` holds one import line and nothing else,
-so Claude Code reads the same document as everything else and there is only one
-file to maintain:
+Then load the standards from the consuming project's own `AGENTS.md`, as in the
+[example](#example) below. The `AGENTS.md` at the root of this repo is for agents
+that work on the standards themselves: do not copy or import it.
 
-```md
-@AGENTS.md
+## Plugin
+
+The submodule supplies the standards only. The skills and hooks ship as the
+`block65-tools` Claude Code plugin, which is installed once per machine and
+applies to every project:
+
+```text
+/plugin install block65-tools --marketplace block65/agent-standards
 ```
+
+The plugin does not load the standards into a session. That still takes the
+submodule and the `AGENTS.md` lines below.
 
 ## Example
 
@@ -28,7 +36,7 @@ For a rust crate, in your project's `AGENTS.md`:
 **Before writing or modifying Rust code:** Read `agent-standards/lang/rust.md` and follow it.
 ```
 
-See `examples/` for both files.
+See [`examples/AGENTS.md`](examples/AGENTS.md) for a complete file.
 
 `index.md` is the barrel, so a new "Always load" entry needs no AGENTS.md edit
 in consuming repos. Consumers track latest, not a pin: set the submodule branch

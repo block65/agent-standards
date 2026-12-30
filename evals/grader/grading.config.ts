@@ -13,7 +13,7 @@ export default {
 	rules: {
 		"block65/no-sentinel-fallback": "error",
 		"block65/no-single-use-function": "error",
-		"block65/no-filled-object-literal": "error",
+		"block65/no-object-fill-after-declaration": "error",
 		"eval/upper-snake-mutable": "error",
 		"eval/loop-mutation": "error",
 		"eval/side-effect-for-loop": "error",
@@ -25,6 +25,7 @@ export default {
 			"error",
 			{ assertionStyle: "never" },
 		],
+		"typescript/no-non-null-assertion": "error",
 		"eval/nullish-default": "warn",
 		"eval/nullable-param": "warn",
 	},

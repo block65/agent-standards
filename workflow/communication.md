@@ -11,8 +11,8 @@
   report a finding or a change of direction as it happens; at the end, state
   the outcome. Skip preambles, meta-commentary and recaps of work the user
   watched.
-- **Literalism:** Follow instructions as written. When the literal reading
-  conflicts with evident intent, say so and ask.
+- **Literalism:** When the literal reading of an instruction conflicts with its
+  evident intent, say so and ask.
 - **A question is not an instruction:** Answer "does it read [X]?" or "why is
   it called [Y]?" from the code, and change nothing. When a change looks
   warranted, propose it as a question and make it only once the user says to.
@@ -37,7 +37,5 @@
   person does with it, in code, docs, release notes, pull requests and issues.
 - **No invented contrast:** "X rather than Y", "not Y but X" and "X, never Y"
   assert Y to deny it. Where nothing proposed Y, state X alone.
-- **Plain comment dividers:** Separate code sections with a plain comment or a
-  blank line, never an ASCII-art rule such as `// ---- [Title] ----`.
 
 Word-level bans live in [Banned Words](../writing/banned-words.md).
