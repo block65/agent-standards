@@ -1,5 +1,5 @@
 import type { EngineInterface, SessionMessage } from "claude-code";
-import { MID_TURN } from "./handover-messages.ts";
+import { MID_TURN_MESSAGE } from "./handover-messages.ts";
 import { findSection, LATEST_MESSAGES } from "./handover-sections.ts";
 import { keepStart } from "./handover-transcript.ts";
 import { isInjected } from "./injected.ts";
@@ -18,7 +18,7 @@ function hasRoleAndText(message: SessionMessage, role: SessionMessage["role"]) {
 function isTypedByUser(message: SessionMessage) {
 	return (
 		hasRoleAndText(message, "user") &&
-		(message.name === MID_TURN || !isInjected(message.text))
+		(message.name === MID_TURN_MESSAGE || !isInjected(message.text))
 	);
 }
 

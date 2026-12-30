@@ -6,7 +6,7 @@ import type {
 	SessionMessage,
 } from "claude-code";
 
-export const MID_TURN = "block65-tools.midTurn";
+export const MID_TURN_MESSAGE = "block65-tools.midTurn";
 
 // Claude Code's note around the message. Should its wording change, the note is kept too
 const NOTE =
@@ -46,7 +46,11 @@ async function saveMidTurnMessage(
 	}
 }
 
-function isTypedMidTurn({ message, origin, agentId }: SessionAppendInput) {
+function isTypedMidTurnMessage({
+	message,
+	origin,
+	agentId,
+}: SessionAppendInput) {
 	const isTyped = origin.kind === "composer" || origin.kind === "bridge";
 
 	return isTyped && message.name === "queued_command" && agentId === undefined;
@@ -58,7 +62,7 @@ export function registerMidTurnMessages(on: On) {
 	on("session.append", { door: "delivery" }, async ($, e, next) => {
 		const kept = await next(e);
 
-		if (isTypedMidTurn(e) && kept.message) {
+		if (isTypedMidTurnMessage(e) && kept.message) {
 			await saveMidTurnMessage($, kept.message);
 		}
 
@@ -77,11 +81,11 @@ async function findInsertIndex(
 	return Array.isArray(later) ? total - later.length : undefined;
 }
 
-async function placeMidTurn(
+async function insertMidTurnMessages(
 	$: EngineInterface,
 	messages: readonly SessionMessage[],
 ) {
-	const rows = await $.session.messages({ name: MID_TURN });
+	const rows = await $.session.messages({ name: MID_TURN_MESSAGE });
 
 	if ("deny" in rows) {
 		return messages;
@@ -89,18 +93,18 @@ async function placeMidTurn(
 
 	const typed = await Promise.all(
 		rows.map(async ({ uuid, data }) => ({
-			place: await findInsertIndex($, uuid, messages.length),
+			index: await findInsertIndex($, uuid, messages.length),
 			text: typeof data === "string" ? data : "",
 		})),
 	);
 	const listMidTurnMessages = (index: number) =>
 		typed
-			.filter(({ place }) => place === index)
+			.filter((message) => message.index === index)
 			.map(({ text }): SessionMessage => ({
 				role: "user",
 				text,
 				toolUses: [],
-				name: MID_TURN,
+				name: MID_TURN_MESSAGE,
 			}));
 
 	return [
@@ -121,7 +125,7 @@ export async function listMessages(
 	try {
 		messages = await $.session.messages();
 
-		return await placeMidTurn($, messages);
+		return await insertMidTurnMessages($, messages);
 	} catch (err) {
 		// NOTE: a handover from what could be read is worth more than none
 		const reason = err instanceof Error ? err.message : "unknown error";
