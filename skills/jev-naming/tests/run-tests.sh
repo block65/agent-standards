@@ -2,7 +2,8 @@
 set -uo pipefail
 
 # Eval suite for jev_naming.py. Each case writes a source file into a fresh repo
-# and asserts on the functions the script would send. Nothing reaches Jev.
+# and asserts on the functions the script would send, or on what it makes of
+# made-up scores. Nothing reaches Jev.
 # Usage: run-tests.sh
 
 SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -152,6 +153,68 @@ eval_range_is_not_an_option() {
   [[ ! -e written.txt ]]
 }
 
+# Runs Python with the script imported as `jev`
+run_python() {
+  PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH="$SCRIPT_DIR/scripts" python3 -c "import jev_naming as jev
+$(cat)"
+}
+
+eval_objection_rules() {
+  run_python <<'EOF'
+def objections(name, **scores):
+    return jev.list_objections(name, {check: 0 for check in jev.CHECKS} | scores)
+
+for check, (cut, _) in jev.CHECKS.items():
+    assert objections("footer", **{check: cut}) == [check], check
+    assert objections("footer", **{check: cut - 0.01}) == [], check
+for name in ("getFooter", "to_footer", "isStored", "has_footer", "dangerousCreateFooter", "maybe_fetch_footer", "_build_footer"):
+    assert objections(name, noun=0.9) == [], name
+for name in ("storedFooter", "maybeFooter", "tokenFooter", "issueFooter"):
+    assert objections(name, noun=0.9) == ["noun"], name
+assert objections("isProcessed", tense=0.9) == []
+assert objections("readCreatedPrincipal", tense=0.9) == ["tense"]
+assert objections("getFooter", untrue=0.9, ambiguous=0.9) == ["untrue", "ambiguous"]
+EOF
+}
+
+eval_requests() {
+  echo 'function getName() { return 1; }' > a.ts
+  run_python <<'EOF'
+function = jev.collect_functions("a.ts")[0]
+requests = jev.build_requests(function, jev.list_conventions())
+assert [list(questions) for _, questions in requests] == [["ambiguous"], ["noun", "untrue"], ["tense", "number"]]
+assert ["conventions" in state for state, _ in requests] == [False, True, False]
+assert {row["verbs"] for row in jev.list_conventions()} >= {"get", "build", "parse, serialize"}
+assert all(state["function"]["name"] == "getName" and state["function"]["language"] == "TypeScript" for state, _ in requests)
+EOF
+}
+
+eval_printed_objection() {
+  printf 'function footer() {}\nfunction getHere() {}\n' > a.ts
+  printf 'function getThere() {}\nfunction header() {}\n' > b.ts
+  local out
+  out=$(TYPESAFE_API_KEY=unused run_python 2>&1 <<'EOF'
+import sys
+
+def answer(state, questions):
+    is_noun = state["function"]["name"] in ("footer", "header")
+    return {"model": "jev-test", "answers": {check: {"noul": 0.9 if check == "noun" and is_noun else 0.1} for check in questions}}
+
+jev.ask_jev = answer
+sys.argv = ["jev_naming.py", "a.ts", "b.ts"]
+jev.main()
+EOF
+  ) || return 1
+  [[ $out == "a.ts:1 — footer — JUDGE noun — start with a verb for what the body does, not a noun for its result
+  names no check objected to: getHere, getThere
+b.ts:2 — header — JUDGE noun — start with a verb for what the body does, not a noun for its result
+  names no check objected to: getThere, getHere
+2 of 4 functions raised by jev-test." ]]
+}
+
+run_test "each check objects from its cut-off, and verbs and predicates are exempt" eval_objection_rules
+run_test "three requests go out, conventions only with noun and untrue" eval_requests
+run_test "an objection prints its rule, clean names nearest first, and the model" eval_printed_objection
 run_test "file paths resolve from a subdirectory, and a missing one fails" eval_paths_from_subdirectory
 run_test "--range is not read as a git option" eval_range_is_not_an_option
 run_test "a Rust method carries its type, a nested helper does not" eval_rust_owner

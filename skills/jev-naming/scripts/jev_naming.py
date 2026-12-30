@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Asks Jev whether the functions a change adds or edits are named for what they do.
+"""Asks Jev which naming rules the functions a change adds or edits break.
 
 Usage:
   jev_naming.py                    # working tree and staged, plus untracked files
@@ -26,33 +26,62 @@ import urllib.request
 from pathlib import Path
 
 API = "https://api.typesafe.ai/v1/systemone"
-MODEL = "jev-1.14.0"
-# On the Rust names checked by hand, 1.14 objected to half as many again
-RUST_MODEL = "jev-1.16.0"
+# The cut-offs hold for this version only: they moved between 1.14 and 1.16
+MODEL = "jev-1.16.0"
 SCRIPT_EXTENSIONS = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
 RUST_EXTENSIONS = (".rs",)
 EXTENSIONS = SCRIPT_EXTENSIONS + RUST_EXTENSIONS
 # Names Rust fixes by convention
 RUST_FIXED_NAMES = {"main", "new"}
-PREDICATE_PREFIXES = {"is", "are", "has", "have", "can", "should", "was", "were", "does", "did", "will", "requires", "matches", "contains"}
+PREDICATES = {"is", "are", "has", "have", "can", "should", "was", "were", "does", "did", "will", "requires", "matches", "contains"}
 VERBS_FILE = Path(__file__).resolve().parent.parent / "house-verbs.md"
-NAME_THRESHOLD = 0.5
+HOUSE_VERBS = {
+    "get", "list", "create", "update", "delete", "fetch", "write", "upload", "build", "format", "parse",
+    "serialize", "encode", "decode", "to", "is", "assert", "expect", "make", "handle", "resolve", "run",
+}
+
+# The score from which each check objects, and the rule it prints
+CHECKS = {
+    "noun": (0.7, "start with a verb for what the body does, not a noun for its result"),
+    "untrue": (0.75, "the verb means what house-verbs.md says it means"),
+    "ambiguous": (0.4, "no vague, ambiguous or invented words"),
+    "tense": (0.75, "no past or future tense: create_time, never created_at"),
+    "number": (0.5, "a noun's number fits its verb: listCupboardItems, never listCupboard"),
+}
+
+# The cut-offs were tuned on this exact wording and grouping
+WORDING_QUESTIONS = {
+    "ambiguous": {
+        "type": "noul",
+        "instructions": "True or false: `function.name` uses a word that is ambiguous, invented, or attaches to the wrong noun, so a reader could read it more than one way.",
+    },
+}
+CONVENTION_QUESTIONS = {
+    "noun": {
+        "type": "noul",
+        "instructions": "True or false: the first word of `function.name` is a noun or an adjective, so the name describes a thing or a result and not an action. Ignore a leading `maybe` or `dangerous`, and count `is` or `has` as a verb.",
+    },
+    "untrue": {
+        "type": "noul",
+        "instructions": "True or false: going by `conventions`, the verb `function.name` starts with promises something that `function.source` does not do.",
+    },
+}
+FORM_QUESTIONS = {
+    "tense": {
+        "type": "noul",
+        "instructions": "True or false: `function.name` contains a word in a past or future tense, or a participle used as an adjective, such as `created`, `signed`, `stored` or `expires`, where the plain form would do (`create time`, not `created at`).",
+    },
+    "number": {
+        "type": "noul",
+        "instructions": "True or false: a noun in `function.name` is singular where it should be plural, or plural where it should be singular. Judge the word itself, not what the thing contains: `list` takes a plural noun, so `listCupboard` is wrong even though a cupboard holds many things, and `listCupboardItems` is right. A function that returns one thing takes a singular noun.",
+    },
+}
 
 
-def read_house_verbs():
-    """Reads the verb table in house-verbs.md as a verb-to-meaning map."""
-    verbs = {}
-    in_table = False
-    for line in VERBS_FILE.read_text().splitlines():
-        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        if re.fullmatch(r":?-+:?", cells[0]):
-            in_table = True
-            continue
-        if not in_table or len(cells) != 2 or not re.fullmatch(r"[a-z]+", cells[0]):
-            continue
-        meaning = cells[1].replace("\\*", "*")
-        verbs[cells[0]] = meaning or cells[0]
-    return verbs
+def list_conventions():
+    """Lists the rows of the table in house-verbs.md."""
+    rows = re.findall(r"^\| *([a-z][a-z, ]*?) *\| *(.+?) *\|$", VERBS_FILE.read_text(), re.M)
+    return [{"verbs": verbs, "convention": convention} for verbs, convention in rows if verbs != "verb"]
 
 
 def run_git(*args):
@@ -431,15 +460,6 @@ def is_generated(path):
     return "@generated" in head
 
 
-def get_name_verb(name):
-    """A camelCase name's leading word, with maybe/dangerous dropped and every question
-    prefix read as `is`."""
-    bare = re.sub(r"^(maybe|dangerous)(?=[A-Z])", "", name)
-    words = re.split(r"(?=[A-Z])", bare)
-    word = next((w for w in words if w), "").lower()
-    return "is" if word in PREDICATE_PREFIXES else word
-
-
 def collect_calls(function):
     """Lines elsewhere in the repository that use the function, at most six."""
     name = function["name"]
@@ -464,14 +484,14 @@ def collect_calls(function):
     return calls
 
 
-def ask_jev(state, questions, model=MODEL):
-    body = json.dumps({"model": model, "state": state, "questions": questions}).encode()
+def ask_jev(state, questions):
+    body = json.dumps({"model": MODEL, "state": state, "questions": questions}).encode()
     headers = {"Authorization": f"Bearer {os.environ['TYPESAFE_API_KEY']}", "Content-Type": "application/json"}
     for attempt in range(4):
         request = urllib.request.Request(API, data=body, headers=headers, method="POST")
         try:
             with urllib.request.urlopen(request, timeout=120) as response:
-                return json.load(response)["answers"]
+                return json.load(response)
         except urllib.error.HTTPError as err:
             if err.code < 500 and err.code != 429 or attempt == 3:
                 raise SystemExit(f"Jev returned {err.code}: {err.read().decode()[:300]}")
@@ -482,80 +502,62 @@ def ask_jev(state, questions, model=MODEL):
     return None
 
 
-def build_verb_questions(verbs):
-    names = ", ".join(verbs)
-    return {
-        "verb": {
-            "type": "choice",
-            "instructions": "Which verb names what `function.source` mainly does? The function's own name is hidden as `subject`.",
-            "criteria": verbs,
-        },
-        "fits": {
-            "type": "noul",
-            "instructions": f"Does one of these verbs describe what `function.source` mainly does: {names}?",
-        },
-    }
+def get_language(path):
+    if path.endswith(RUST_EXTENSIONS):
+        return "Rust"
+    return "TypeScript" if path.endswith((".ts", ".tsx", ".mts", ".cts")) else "JavaScript"
 
 
-NAME_QUESTIONS = {
-    "name": {
-        "type": "noul",
-        "instructions": "Is `function.name` a good name for what `function.source` does, read where it is called in `function.calls`?",
-        "criteria": {
-            "true": {"what": "The name reflects the entirety of what the function does, and reads clearly at its call sites."},
-            "false": {"what": "The name leaves out part of what the function does, names something it does not do, or is a noun for its result where a verb belongs."},
-        },
-    },
-}
-
-
-def judge(function, verbs):
-    return judge_rust(function) if function["path"].endswith(RUST_EXTENSIONS) else judge_script(function, verbs)
-
-
-def judge_rust(function):
-    """Asks only about the name. Rust names that read well often have no verb, so the
-    verb question objects to nearly all of them."""
+def build_requests(function, conventions):
+    """Builds the state and questions of each request about one function."""
     state = {
-        "language": "Rust",
-        "exported": function["exported"],
-        "method_of": function["owner"],
-        "name": function["name"],
-        "source": function["source"],
-        "calls": collect_calls(function),
+        "function": {
+            "language": get_language(function["path"]),
+            "exported": function["exported"],
+            "method_of": function.get("owner"),
+            "name": function["name"],
+            "source": function["source"],
+            "calls": collect_calls(function),
+        }
     }
-    score = ask_jev({"function": state}, NAME_QUESTIONS, RUST_MODEL)["name"]["noul"]
+    return [
+        (state, WORDING_QUESTIONS),
+        ({**state, "conventions": conventions}, CONVENTION_QUESTIONS),
+        (state, FORM_QUESTIONS),
+    ]
+
+
+def list_objections(name, scores):
+    """Lists the checks that object to a name, given Jev's score for each."""
+    unmarked = re.sub(r"^(maybe|dangerous)_?(?=[A-Za-z])", "", name)
+    word = re.match(r"_*([a-z]*)", unmarked[:1].lower() + unmarked[1:])[1]
+    is_predicate = word in PREDICATES
+    # A name that starts with a verb is no noun, and `isProcessed` has no form without a tense
+    exempt = {"noun": is_predicate or word in HOUSE_VERBS, "tense": is_predicate}
+    return [check for check, (cut, _) in CHECKS.items() if scores[check] >= cut and not exempt.get(check)]
+
+
+def judge(function, conventions):
+    scores, models = {}, set()
+    for state, questions in build_requests(function, conventions):
+        reply = ask_jev(state, questions)
+        models.add(reply["model"])
+        scores |= {check: reply["answers"][check]["noul"] for check in questions}
+    objections = [(check, CHECKS[check][1]) for check in list_objections(function["name"], scores)]
     return {
-        **{k: function[k] for k in ("path", "line", "name", "exported", "owner")},
-        "name_score": round(score, 2),
-        "findings": build_conversion_findings(function) + build_name_findings(score),
+        **{k: function.get(k) for k in ("path", "line", "name", "exported", "owner")},
+        "model": ", ".join(sorted(models)),
+        "scores": scores,
+        "findings": build_conversion_findings(function) + objections,
     }
 
 
-def build_name_findings(score):
-    return [("name", f"Jev doubts the name reads right at its call sites ({score:.2f})")] if score < NAME_THRESHOLD else []
-
-
-def judge_script(function, verbs):
-    name = function["name"]
-    hidden = re.sub(rf"\b{re.escape(name)}\b", "subject", function["source"])
-    verb_answers = ask_jev({"function": {"source": hidden, "exported": function["exported"]}}, build_verb_questions(verbs))
-    name_answers = ask_jev(
-        {"function": {"name": name, "source": function["source"], "exported": function["exported"], "calls": collect_calls(function)}},
-        NAME_QUESTIONS,
-    )
-    name_verb = get_name_verb(name)
-    chosen = verb_answers["verb"]["choice"]
-    findings = []
-    if name_verb in verbs:
-        if chosen != name_verb:
-            confidence = verb_answers["verb"]["probabilities"].get(chosen, 0)
-            findings.append(("verb", f"the body reads as `{chosen}` ({confidence:.2f}), the name says `{name_verb}`"))
-    elif verb_answers["fits"]["noul"] >= 0.5:
-        findings.append(("uncommon-verb", f"`{name_verb}` is not a house verb; Jev reads the body as `{chosen}`"))
-    score = name_answers["name"]["noul"]
-    findings += build_name_findings(score)
-    return {**{k: function[k] for k in ("path", "line", "name", "exported")}, "verb": name_verb, "jev_verb": chosen, "name_score": round(score, 2), "findings": findings}
+def list_clean_names(result, results):
+    """Lists up to three names nothing objected to, as the pattern to follow: those in
+    the same file first, then those Jev scored furthest from any cut-off."""
+    clean = [r for r in results if not r["findings"] and r["name"] != result["name"]]
+    clean.sort(key=lambda r: (r["path"] != result["path"], max(r["scores"][check] - cut for check, (cut, _) in CHECKS.items())))
+    return list(dict.fromkeys(format_name(r) for r in clean))[:3]
 
 
 def format_name(function):
@@ -612,9 +614,12 @@ def main():
     else:
         if not os.environ.get("TYPESAFE_API_KEY"):
             raise SystemExit("TYPESAFE_API_KEY is not set")
-        verbs = read_house_verbs()
+        conventions = list_conventions()
         with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-            results = list(pool.map(lambda function: judge(function, verbs), functions))
+            results = list(pool.map(lambda function: judge(function, conventions), functions))
+        for result in results:
+            if result["findings"]:
+                result["pattern"] = list_clean_names(result, results)
 
     if args.json:
         print(json.dumps(results, indent=1))
@@ -623,7 +628,10 @@ def main():
     for result in flagged:
         for kind, reason in result["findings"]:
             print(f"{result['path']}:{result['line']} — {format_name(result)} — JUDGE {kind} — {reason}")
-    print(f"{len(flagged)} of {len(results)} functions raised.", file=sys.stderr)
+        if result.get("pattern"):
+            print(f"  names no check objected to: {', '.join(result['pattern'])}")
+    by = "" if args.conversions else f" by {', '.join(sorted({r['model'] for r in results}))}"
+    print(f"{len(flagged)} of {len(results)} functions raised{by}.", file=sys.stderr)
 
 
 if __name__ == "__main__":

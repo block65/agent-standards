@@ -1,6 +1,6 @@
 ---
 name: jev-naming
-description: "Asks Jev, TypeSafe's decision model, whether the functions a change adds or edits are named for what they do, then rules on what it raises. Covers TypeScript, JavaScript and Rust. Use before opening a pull request, and when the user says 'check my function names', 'naming check', 'jev naming', 'are these names any good', or asks whether a function's name fits its body. Pass file paths as args to check every function in those files instead of a diff."
+description: "Asks Jev, TypeSafe's decision model, which naming rules the functions a change adds or edits break, then rules on what it raises. Covers TypeScript, JavaScript and Rust. Use before opening a pull request, and when the user says 'check my function names', 'naming check', 'jev naming', 'are these names any good', or asks whether a function's name fits its body. Pass file paths as args to check every function in those files instead of a diff."
 allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/skills/jev-naming/scripts/jev_naming.py *), Read, Edit
 ---
 
@@ -30,33 +30,47 @@ review.
 The script only reads. Rename only when the caller asked for fixes; otherwise
 report.
 
-## How it asks
+## The checks
 
-For each TypeScript or JavaScript function it makes two requests:
+Jev answers one narrow question per rule, in three requests for each function.
+A check objects when the score reaches its cut-off, and prints its rule.
 
-1. With the name hidden, which verb in `house-verbs.md` describes the body.
-2. With the name shown, whether the name reads right where it is called.
+| check       | objects from | rule                                                                      |
+| :---------- | :----------- | :------------------------------------------------------------------------ |
+| `noun`      | 0.7          | Start with a verb for what the body does, not a noun for its result.      |
+| `untrue`    | 0.75         | The verb means what `house-verbs.md` says it means.                       |
+| `ambiguous` | 0.4          | No vague, ambiguous or invented words.                                    |
+| `tense`     | 0.75         | No past or future tense: `create_time`, never `created_at`.               |
+| `number`    | 0.5          | A noun's number fits its verb: `listCupboardItems`, never `listCupboard`. |
 
-`house-verbs.md` lists the house verbs Jev chooses between.
-
-For a Rust function it makes only the second request.
+`noun` never objects to a name that starts with a house verb or a predicate such
+as `is` or `has`, and `tense` never objects to a predicate.
 
 ## Act on the output
 
 Every line is `JUDGE`: a candidate, not a finding. Read the function, its
-callers and `house-verbs.md`, then rule on it.
+callers and the rule, then rule on it. An objection says what is wrong; Jev
+cannot write text, so the new name is yours to choose. Take it from the body, and
+follow the names printed under the objection, which no check objected to.
 
-- `verb`: the name uses a house verb and Jev picked another. Rename when the
-  table's meaning for Jev's verb fits the body and the name's does not.
-- `uncommon-verb`: the name does not start with a house verb. Any verb is fine
-  when the function does what the verb says, but the bar is higher than for a
-  house verb. A noun for the return value always fails.
-- `name`: Jev doubts the name reads right at its call sites. Check that the
-  name covers everything the function does.
-- `conversion`: a Rust function that only turns one of the repository's types
-  into another. Make it the `From` or `TryFrom` impl named in the finding, unless
-  it also fills in values its input does not decide. The script finds these
-  itself, without Jev.
+`conversion` is a Rust function that only turns one of the repository's types
+into another. Make it the `From` or `TryFrom` impl named in the finding, unless
+it also fills in values its input does not decide. The script finds these
+itself, without Jev.
+
+## Limits
+
+- Jev scores the same question up to about 0.1 differently between runs, and
+  occasionally more, so a name near a cut-off can come and go. Do not rerun to
+  make an objection disappear.
+- The cut-offs were tuned on `jev-1.16.0` and moved between versions. The last
+  line of the output names the version that answered.
+- `ambiguous` is the weakest check. It wrongly objects to a project's own terms
+  and to product names, so dismiss it when the word is one the project defines.
+- `number` misses a singular container noun, such as `listInbox`.
+- Only functions are checked, not variables or fields.
+
+## Rules the checks do not cover
 
 In TypeScript and JavaScript, a function that can return nothing or do nothing
 is prefixed `maybe`; in Rust, `Option` says so. A short pair of result
