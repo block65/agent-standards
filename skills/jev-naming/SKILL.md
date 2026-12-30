@@ -1,7 +1,7 @@
 ---
 name: jev-naming
 description: "Asks Jev, TypeSafe's decision model, whether the functions a change adds or edits are named for what they do, then rules on what it raises. Covers TypeScript, JavaScript and Rust. Use before opening a pull request, and when the user says 'check my function names', 'naming check', 'jev naming', 'are these names any good', or asks whether a function's name fits its body. Pass file paths as args to check every function in those files instead of a diff."
-allowed-tools: Bash(*/jev_naming.py *), Read, Edit
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/skills/jev-naming/scripts/jev_naming.py *), Read, Edit
 ---
 
 Run the bundled script once, always by the path

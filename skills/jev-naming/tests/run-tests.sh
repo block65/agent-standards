@@ -143,7 +143,17 @@ eval_paths_from_subdirectory() {
   ! "$CHECK" --dry-run src/missing.rs 2> /dev/null
 }
 
+# A range is a revision, never an option: `--output` would have git write a file.
+eval_range_is_not_an_option() {
+  echo 'function getName() { return 1; }' > a.ts
+  git add a.ts && git -c user.name=t -c user.email=t@example.com commit -qm x
+  echo 'function getName() { return 2; }' > a.ts
+  "$CHECK" --dry-run --range=--output=written.txt > /dev/null 2>&1
+  [[ ! -e written.txt ]]
+}
+
 run_test "file paths resolve from a subdirectory, and a missing one fails" eval_paths_from_subdirectory
+run_test "--range is not read as a git option" eval_range_is_not_an_option
 run_test "a Rust method carries its type, a nested helper does not" eval_rust_owner
 run_test "Rust trait impls, new and main are left out" eval_rust_fixed_names
 run_test "Rust tests are left out" eval_rust_tests

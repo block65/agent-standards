@@ -62,7 +62,7 @@ def run_git(*args):
 def collect_changed_lines(diff_range):
     """Maps each changed source file to the line numbers the change adds."""
     args = ["diff", "-U0", "--no-color", "--no-ext-diff"]
-    args += [diff_range] if diff_range else ["HEAD"]
+    args += ["--end-of-options", diff_range] if diff_range else ["HEAD"]
     changed = {}
     path = None
     for line in run_git(*args).splitlines():
