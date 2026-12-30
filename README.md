@@ -1,6 +1,6 @@
 # agent-standards
 
-Shared coding standards for AI agents.
+Shared coding standards for AI agents on Block65 projects.
 
 ## Usage
 
