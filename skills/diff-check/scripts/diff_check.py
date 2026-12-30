@@ -452,7 +452,9 @@ def diff_args(args: argparse.Namespace) -> list[str]:
         "--dst-prefix=b/",
     ]
     if args.range:
-        return [*base, args.range, *scope(args.only)]
+        # A range that opens with a dash would otherwise reach git as an option,
+        # and `--output` writes a file.
+        return [*base, "--end-of-options", args.range, *scope(args.only)]
     if args.staged:
         return [*base, "--cached", *scope(args.only)]
     return [*base, "HEAD", *scope(args.only)]

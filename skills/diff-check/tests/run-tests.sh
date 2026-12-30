@@ -14,7 +14,8 @@ FAIL=0
 
 run_test() {
   local name="$1"
-  local dir="/tmp/diff-check-test-$$"
+  local dir
+  dir=$(mktemp -d)
   shift
 
   "$SETUP" "$dir" > /dev/null 2>&1
@@ -331,6 +332,13 @@ EOF
   [[ $("$CHECK" --json) == "[]" ]] || return 1
 }
 
+# A range is a revision, never an option: `--output` would have git write a file.
+eval_range_is_not_an_option() {
+  echo "// note" >> src/ingest.ts
+  "$CHECK" --range=--output=written.txt > /dev/null 2>&1
+  [[ ! -e written.txt ]]
+}
+
 run_test "comment added where code was removed" eval_comment_on_deletion
 run_test "deleted reason is a candidate" eval_reason_deleted
 run_test "rewritten reason is not reported" eval_reason_rewritten_not_reported
@@ -517,6 +525,7 @@ run_test "hook ignores judge findings" eval_hook_ignores_judge
 run_test "hook never breaks the session" eval_hook_never_errors
 run_test "hook reports a judge finding on write" eval_hook_reports_judge_on_write
 run_test "hook skips a one-line judge finding" eval_hook_skips_short_judge
+run_test "range cannot pass an option to git" eval_range_is_not_an_option
 
 echo
 echo "$PASS passed, $FAIL failed"

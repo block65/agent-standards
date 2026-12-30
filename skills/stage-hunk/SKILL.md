@@ -1,7 +1,7 @@
 ---
 name: stage-hunk
 description: "Stages or unstages specific hunks, or individual lines within a hunk, from a changed file in a git repo without interactive prompts. Use whenever changes need partial staging or unstaging: committing only the bug fix hunk but not the refactor, taking one line out of a block of added lines, or unstaging something that was staged by mistake. Common phrases: 'commit only the X changes', 'stage that hunk', 'stage just that line', 'only the second of those lines', 'don't include the Y part', 'unstage the refactor'."
-allowed-tools: Bash(*/skills/stage-hunk/scripts/stage_hunk.py *)
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/skills/stage-hunk/scripts/stage_hunk.py *)
 ---
 
 Stage or unstage part of one file with the script below, then stop: commit only
