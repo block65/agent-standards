@@ -1,5 +1,5 @@
 import type { EngineInterface, SessionMessage } from "claude-code";
-import { MID_TURN_MESSAGE } from "./handover-messages.ts";
+import { listTypedPromptIds, MID_TURN_MESSAGE } from "./handover-messages.ts";
 import { findSection, LATEST_MESSAGES } from "./handover-sections.ts";
 import { keepStart } from "./handover-transcript.ts";
 import { isInjected } from "./injected.ts";
@@ -14,16 +14,35 @@ function hasRoleAndText(message: SessionMessage, role: SessionMessage["role"]) {
 	return message.role === role && message.text.trim() !== "";
 }
 
+// Once prompts are on record, an unrecorded row may be a relayed message, and is left unquoted
+function isRecordedAsTyped(
+	{ uuid }: SessionMessage,
+	typedIds: ReadonlySet<string> | undefined,
+) {
+	return typedIds === undefined || (uuid !== undefined && typedIds.has(uuid));
+}
+
 // A message kept during a turn is known to be typed, even if it opens like an injected one
-function isTypedByUser(message: SessionMessage) {
+function isTypedByUser(
+	message: SessionMessage,
+	typedIds: ReadonlySet<string> | undefined,
+) {
+	if (!hasRoleAndText(message, "user")) {
+		return false;
+	}
+
+	// A slash command's rows may name the user as sender, so a recorded prompt is tested as well
 	return (
-		hasRoleAndText(message, "user") &&
-		(message.name === MID_TURN_MESSAGE || !isInjected(message.text))
+		message.name === MID_TURN_MESSAGE ||
+		(isRecordedAsTyped(message, typedIds) && !isInjected(message.text))
 	);
 }
 
-function listRecentTurns(messages: readonly SessionMessage[]) {
-	const asks = messages.filter((message) => isTypedByUser(message));
+function listRecentTurns(
+	messages: readonly SessionMessage[],
+	typedIds: ReadonlySet<string> | undefined,
+) {
+	const asks = messages.filter((message) => isTypedByUser(message, typedIds));
 
 	return asks.slice(-RECENT_TURNS).map((ask) => {
 		const next = asks[asks.indexOf(ask) + 1];
@@ -67,8 +86,9 @@ export async function formatRecentTurns(
 	messages: readonly SessionMessage[],
 	previous: string | undefined,
 ) {
+	const typedIds = await listTypedPromptIds($);
 	const quoted = await Promise.all(
-		listRecentTurns(messages).map(async ({ ask, reply }) => {
+		listRecentTurns(messages, typedIds).map(async ({ ask, reply }) => {
 			const user = await maskAndQuote($, "User", ask.text);
 			const answer = reply && (await maskAndQuote($, "Reply", reply.text));
 
