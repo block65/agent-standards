@@ -10,7 +10,11 @@ const SCAN_AGAIN = "Scan again";
 const CLEAR_ANYWAY = "Clear anyway";
 const KEEP_CONVERSATION = "Keep conversation";
 
-export type SecretScan = { secrets: readonly string[]; failure?: string };
+export type SecretScan = {
+	secrets: readonly string[];
+	failure?: string;
+	shouldAsk?: boolean;
+};
 
 function listHits(stdout: string) {
 	const hits = [...stdout.matchAll(FINGERPRINT)].map(
@@ -40,9 +44,14 @@ async function runGitleaks($: EngineInterface, path: string) {
 		return { secrets: listHits(stdout) };
 	}
 
+	// A scan that ran and broke proves nothing, so the user decides, as for a hit
 	return exitCode === 0
 		? { secrets: [] }
-		: { secrets: [], failure: `gitleaks exited with ${exitCode}` };
+		: {
+				secrets: [],
+				failure: `gitleaks exited with ${exitCode}`,
+				shouldAsk: true,
+			};
 }
 
 export async function scanForSecrets($: EngineInterface, path: string) {
@@ -67,8 +76,12 @@ export function logScanFailure($: EngineInterface, scan: SecretScan) {
 	}
 }
 
-export function formatClearStatus({ secrets }: SecretScan) {
-	return secrets.length > 0
+function requiresAnswer({ secrets, shouldAsk }: SecretScan) {
+	return secrets.length > 0 || shouldAsk === true;
+}
+
+export function formatClearStatus(scan: SecretScan) {
+	return requiresAnswer(scan)
 		? "Nothing cleared yet."
 		: "Clearing the conversation to it.";
 }
@@ -85,7 +98,7 @@ export function formatScan({ secrets, failure }: SecretScan) {
 async function askToClear($: EngineInterface, path: string, scan: SecretScan) {
 	try {
 		return await $.ui.ask(
-			`${formatScan(scan)} If one is real, edit ${path} first. Clear the conversation to this handover?`,
+			`${formatScan(scan)} If it holds a real secret, edit ${path} first. Clear the conversation to this handover?`,
 			[SCAN_AGAIN, CLEAR_ANYWAY, KEEP_CONVERSATION],
 		);
 	} catch (err) {
@@ -103,7 +116,7 @@ export async function confirmClear(
 	path: string,
 	scan: SecretScan,
 ): Promise<boolean> {
-	if (scan.secrets.length === 0) {
+	if (!requiresAnswer(scan)) {
 		return true;
 	}
 
@@ -119,6 +132,6 @@ export async function confirmClear(
 	return confirmClear(
 		$,
 		path,
-		next.failure ? { ...next, secrets: scan.secrets } : next,
+		next.failure ? { ...scan, failure: next.failure } : next,
 	);
 }
