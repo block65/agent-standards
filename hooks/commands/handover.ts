@@ -5,8 +5,9 @@ import type {
 	SessionPromptCache,
 } from "claude-code";
 import { fence } from "./fence.ts";
+import { listMessages, registerMidTurnMessages } from "./handover-messages.ts";
 import { formatRecap } from "./handover-recap.ts";
-import { formatRecentTurns } from "./handover-recent.ts";
+import { readRecentTurns } from "./handover-recent.ts";
 import {
 	findSection,
 	ORIGINAL_TASK,
@@ -141,22 +142,19 @@ function getLinkKey(session: string) {
 type PreviousHandover = { path: string; text: string };
 
 // $.session.messages() leaves out the handover that opened this session
-async function readPrevious(
-	$: EngineInterface,
-): Promise<PreviousHandover | undefined> {
+async function readPrevious($: EngineInterface) {
 	const session = await $.session.id();
-	const path = await $.store.get(getLinkKey(session));
-
-	if (typeof path !== "string") {
-		return undefined;
-	}
 
 	try {
-		return { path, text: await $.fs.read(path) };
+		const path = await $.store.get(getLinkKey(session));
+
+		return typeof path === "string"
+			? { path, text: await $.fs.read(path) }
+			: undefined;
 	} catch (err) {
 		// NOTE: a handover without the earlier one is worth more than none
 		const reason = err instanceof Error ? err.message : "unknown error";
-		$.ui.log(`Earlier handover ${path} not carried over: ${reason}`);
+		$.ui.log(`Earlier handover not carried over: ${reason}`);
 
 		return undefined;
 	}
@@ -231,7 +229,7 @@ async function askFull($: EngineInterface, brief: Brief) {
 }
 
 async function askShort($: EngineInterface, brief: Brief) {
-	const messages = await $.session.messages();
+	const messages = await listMessages($);
 	const conversation = fence("conversation", formatShortTranscript(messages));
 	const now = await $.clock.now();
 	const today = formatLocalTime(now).slice(0, 10);
@@ -280,7 +278,7 @@ async function writeHandover($: EngineInterface, params: WriteHandoverParams) {
 	}
 
 	const previous = await readPrevious($);
-	const recent = await formatRecentTurns($);
+	const recent = await readRecentTurns($);
 	const { reply, isShortened } = await askForHandover($, {
 		...params,
 		previous: previous?.text,
@@ -336,6 +334,8 @@ async function replaceConversation(
 export function registerHandover(on: On) {
 	// A cache serves only the model that wrote it, and the engine reports it warm after /model
 	let cachedModel: string | undefined;
+
+	registerMidTurnMessages(on);
 
 	on("turn.complete", async ($, e, next) => {
 		if (e.agentId === undefined) {

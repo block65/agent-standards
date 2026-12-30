@@ -1,4 +1,5 @@
 import type { EngineInterface, SessionMessage } from "claude-code";
+import { listMessages } from "./handover-messages.ts";
 import { keepStart } from "./handover-transcript.ts";
 
 const RECENT_TURNS = 5;
@@ -8,8 +9,16 @@ const TURN_CHARS = 4000;
 const REDACT_CHARS = 100_000;
 
 // Filed under the user, though nobody typed them
-const INJECTED =
-	/^\s*<(?:task-notification|system-reminder|command-|local-command|bash-)/;
+const INJECTED = new RegExp(
+	`^\\s*(?:${[
+		"<(?:task-notification|system-reminder|command-|local-command|bash-|artifact-content)",
+		"Another Claude session sent a message",
+		"This session is being continued from a previous conversation",
+		"Base directory for this skill:",
+		String.raw`\[Cross-session `,
+		String.raw`\[Request interrupted`,
+	].join("|")})`,
+);
 
 function hasText(message: SessionMessage, role: SessionMessage["role"]) {
 	return message.role === role && message.text.trim() !== "";
@@ -37,9 +46,8 @@ async function quote($: EngineInterface, text: string) {
 	return keepStart(masked.trim(), TURN_CHARS).replaceAll(/^/gm, "> ");
 }
 
-// Word for word, since a summary loses what the user said last
-export async function formatRecentTurns($: EngineInterface) {
-	const messages = await $.session.messages();
+async function formatRecentTurns($: EngineInterface) {
+	const messages = await listMessages($);
 
 	const turns = await Promise.all(
 		listRecentTurns(messages).map(async ({ ask, reply }) => {
@@ -50,4 +58,17 @@ export async function formatRecentTurns($: EngineInterface) {
 	);
 
 	return turns.join("\n\n");
+}
+
+// Word for word, since a summary loses what the user said last
+export async function readRecentTurns($: EngineInterface) {
+	try {
+		return await formatRecentTurns($);
+	} catch (err) {
+		// NOTE: text that cannot be masked is left out, and the rest of the handover still holds
+		const reason = err instanceof Error ? err.message : "unknown error";
+		$.ui.log(`Latest messages left out of the handover: ${reason}`);
+
+		return "";
+	}
 }

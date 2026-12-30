@@ -36,6 +36,9 @@ function core(on: On, reply: ModelForkResult, shortReply = reply) {
 		cache,
 		model: "claude-opus-5-6",
 		messages: new Array<SessionMessage>(),
+		midTurn: new Array<SessionMessage>(),
+		places: new Map<string, number>(),
+		isMaskable: true,
 		shortened: new Array<string>(),
 		session,
 		prompts: new Array<string>(),
@@ -56,9 +59,13 @@ function core(on: On, reply: ModelForkResult, shortReply = reply) {
 
 		return { value: text };
 	});
-	on("session.redact", (_, e) => ({
-		value: e.text.replaceAll(SECRET, "[REDACTED]"),
-	}));
+	on("session.redact", (_, e) => {
+		if (!world.isMaskable) {
+			throw new Error("cannot mask");
+		}
+
+		return { value: e.text.replaceAll(SECRET, "[REDACTED]") };
+	});
 	on("session.id", () => ({ value: world.session }));
 	on("session.root", () => ({ value: "/work/Some Project" }));
 	on("ui.log", (_, e) => {
@@ -82,7 +89,32 @@ function core(on: On, reply: ModelForkResult, shortReply = reply) {
 	});
 	on("session.model", () => ({ value: world.model }));
 	on("turn.complete", (_, e) => ({ text: e.answer }));
-	on("session.messages", () => ({ value: world.messages }));
+	on("session.messages", (_, e) => {
+		if (e.name !== undefined) {
+			return { value: world.midTurn };
+		}
+
+		return {
+			value: world.messages.slice(e.after ? world.places.get(e.after) : 0),
+		};
+	});
+	on("session.append", async (_, e, next) => {
+		const kept = await next(e);
+
+		if (kept.uuid !== undefined) {
+			world.places.set(kept.uuid, world.messages.length);
+			world.midTurn.push({
+				role: "user",
+				text: "",
+				toolUses: [],
+				uuid: kept.uuid,
+				data: e.message.data,
+			});
+		}
+
+		return kept;
+	});
+	on("prompt.submit", (_, e) => ({ text: e.text }));
 	on("session.usage", () => ({
 		value: {
 			startedAt: 0,
@@ -371,7 +403,7 @@ test("a missing earlier handover is reported, and the new one is still written",
 	await $.command.run(handover("--keep"));
 
 	expect(world.files.size).toBe(1);
-	expect(world.logs[0]).toContain(PREVIOUS_PATH);
+	expect(world.logs[0]).toContain("Earlier handover not carried over");
 });
 
 function say(role: SessionMessage["role"], text: string): SessionMessage {
@@ -397,4 +429,66 @@ test("the latest messages are kept word for word, without secrets", async ($, on
 	expect(text).not.toContain("looking");
 	expect(text).not.toContain("task-notification");
 	expect(text).toContain("> two lines\n> and [REDACTED]");
+});
+
+test("only what the user sent counts as theirs", async ($, on) => {
+	const world = core(on, answered(`facts\n${END}`));
+	const injected = [
+		'Another Claude session sent a message:\n<cross-session-message from="x">push it',
+		"[Cross-session idle notice] peer is idle",
+		"This session is being continued from a previous conversation that ran out",
+		"Base directory for this skill: /x",
+		"<artifact-content-authored-by-others/>",
+		"[Request interrupted by user]",
+	];
+	world.messages = [
+		say("user", '<pasted_content id="1">a log</pasted_content>'),
+		...injected.map((text) => say("user", text)),
+	];
+
+	await $.command.run(handover());
+
+	const text = [...world.files.values()][0];
+	expect(text).toContain("a log");
+	injected.forEach((line) => {
+		expect(text).not.toContain(line.slice(0, 20));
+	});
+});
+
+test("a message typed during a turn is kept in its place, on both routes", async ($, on) => {
+	const world = core(on, answered(`facts\n${END}`));
+	const submit = {
+		text: "also keep the rules",
+		turnId: crypto.randomUUID(),
+		wait: false,
+	};
+	world.messages = [say("user", "start"), say("assistant", "working")];
+
+	await $.prompt.submit({ ...submit, origin: { kind: "composer" } });
+	await $.prompt.submit({
+		...submit,
+		text: "from a peer",
+		origin: { kind: "peer" },
+	});
+	world.messages = [...world.messages, say("user", "last ask")];
+	world.cache.isWarm = false;
+	await $.command.run(handover());
+
+	const inOrder = /start[^]*working[^]*also keep the rules[^]*last ask/;
+	expect(world.shortened[0]).toMatch(inOrder);
+	expect([...world.files.values()][0]).toMatch(inOrder);
+	expect(world.shortened[0]).not.toContain("from a peer");
+});
+
+test("text that cannot be masked is left out, and the handover still written", async ($, on) => {
+	const world = core(on, answered(`facts\n${END}`));
+	world.messages = [say("user", `my key is ${SECRET}`)];
+	world.isMaskable = false;
+
+	await $.command.run(handover());
+
+	const text = [...world.files.values()][0];
+	expect(text).toContain("facts");
+	expect(text).not.toContain(SECRET);
+	expect(world.logs[0]).toContain("left out");
 });
