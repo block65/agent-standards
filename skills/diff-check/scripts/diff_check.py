@@ -218,7 +218,7 @@ def parse_diff(diff: str) -> list[Hunk]:
     return [h for h in hunks if h.added or h.removed]
 
 
-def read_untracked_hunks(cwd: str, only: list[str]) -> list[Hunk]:
+def list_untracked_hunks(cwd: str, only: list[str]) -> list[Hunk]:
     """A new file is entirely added lines. `git diff` never shows it, and a new
     file is the most common thing a change contributes."""
     listing = run_git(
@@ -306,7 +306,7 @@ def read_lines(path: str, cwd: str) -> list[str] | None:
         return None
 
 
-def find_first_code_line(body: list[str], prefixes: tuple[str, ...], after: int) -> str:
+def get_first_code_line(body: list[str], prefixes: tuple[str, ...], after: int) -> str:
     """The first line of code the comment block sits above. A comment cannot be
     rated without the code it claims to explain."""
     for line in body[after - 1 : after + 12]:
@@ -340,7 +340,7 @@ def group_comments(
     return [(start, block) for start, block in blocks if block]
 
 
-def find_deleted_reasons(hunk: Hunk, prefixes: tuple[str, ...]) -> list[Finding]:
+def list_deleted_reasons(hunk: Hunk, prefixes: tuple[str, ...]) -> list[Finding]:
     """A removed comment block that gave a reason, unless an added comment in the
     same hunk carries one of its reason words forward."""
     added_text = " ".join(
@@ -381,10 +381,10 @@ def scan_comments(hunks: list[Hunk], cwd: str, *, include_generated: bool) -> li
         deletes_code = any(
             line.strip() and not is_comment(line, prefixes) for line in hunk.removed
         )
-        findings.extend(find_deleted_reasons(hunk, prefixes))
+        findings.extend(list_deleted_reasons(hunk, prefixes))
 
         for start, block in group_comments(hunk.added, prefixes):
-            follows = find_first_code_line(body, prefixes, start + len(block))
+            follows = get_first_code_line(body, prefixes, start + len(block))
             kind, disposition = classify(block, deletes_code)
             findings.append(
                 Finding(
@@ -417,7 +417,7 @@ def scan_file_comments(paths: list[str], cwd: str) -> list[Finding]:
 
         numbered = list(enumerate(body, start=1))
         for start, block in group_comments(numbered, prefixes):
-            follows = find_first_code_line(body, prefixes, start + len(block))
+            follows = get_first_code_line(body, prefixes, start + len(block))
             kind, disposition = classify(block, deletes_code=False)
             findings.append(
                 Finding(
@@ -525,7 +525,7 @@ def main() -> int:
         cwd = run_git(["rev-parse", "--show-toplevel"], cwd).strip()
         hunks = parse_diff(run_git(diff_args(args), cwd))
         if not args.range and not args.staged:
-            hunks.extend(read_untracked_hunks(cwd, args.only))
+            hunks.extend(list_untracked_hunks(cwd, args.only))
         findings = scan_comments(hunks, cwd, include_generated=args.include_generated)
 
     if args.json:

@@ -114,7 +114,7 @@ def prune_state() -> None:
             pass
 
 
-def read_edited_paths(session: str) -> set[str]:
+def list_edited_paths(session: str) -> set[str]:
     path = state_path(session, "edited")
     if path is None:
         return set()
@@ -294,7 +294,7 @@ def main() -> int:
     prune_state()
     touched = {
         rel
-        for rel in (convert_to_repo_relative_path(root, p) for p in read_edited_paths(session))
+        for rel in (convert_to_repo_relative_path(root, p) for p in list_edited_paths(session))
         if rel is not None
     }
     if not touched:
