@@ -10,7 +10,7 @@ const RECENT_RESULT_CHARS = 10_000;
 
 type ToolUse = SessionMessage["toolUses"][number];
 
-function keepStart(text: string, chars: number) {
+export function keepStart(text: string, chars: number) {
 	return text.length > chars
 		? `${text.slice(0, chars)}\n[${text.length - chars} characters cut]`
 		: text;

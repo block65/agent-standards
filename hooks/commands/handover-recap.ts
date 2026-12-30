@@ -1,8 +1,10 @@
+import { findSection, ORIGINAL_TASK } from "./handover-sections.ts";
+
 const LINE_CHARS = 200;
 
 function toLine(text: string) {
 	const line = text
-		.replaceAll(/^\s*(?:[-*]|\d+\.)\s+/gm, "")
+		.replaceAll(/^\s*(?:[-*>]|\d+\.)\s+/gm, "")
 		.replaceAll(/\s+/g, " ")
 		.trim();
 
@@ -11,12 +13,10 @@ function toLine(text: string) {
 		: line;
 }
 
-function findSection(handover: string, heading: string) {
-	const section = handover
-		.split(/^## /m)
-		.find((part) => part.startsWith(`${heading}\n`));
+function summarizeSection(handover: string, heading: string) {
+	const section = findSection(handover, heading);
 
-	return section ? toLine(section.slice(heading.length)) : "";
+	return section ? toLine(section) : "";
 }
 
 function findTitle(handover: string) {
@@ -27,11 +27,13 @@ function findTitle(handover: string) {
 
 // Shown to the user in the cleared conversation, which otherwise looks empty
 export function formatRecap(handover: string, path: string) {
-	const nextStep = findSection(handover, "Next step");
-	const open = findSection(handover, "Open with the user");
+	const nextStep = summarizeSection(handover, "Next step");
+	const task = summarizeSection(handover, ORIGINAL_TASK);
+	const open = summarizeSection(handover, "Open with the user");
 
 	return [
 		`This session starts from a handover${findTitle(handover)}`,
+		task && `Original task: ${task}`,
 		nextStep && `Next step: ${nextStep}`,
 		open && `Open with you: ${open}`,
 		`Full text: ${path}`,
