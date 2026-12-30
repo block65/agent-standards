@@ -7,6 +7,10 @@ import type {
 } from "claude-code";
 
 export const MID_TURN_MESSAGE = "block65-tools.midTurn";
+const TYPED_PROMPT = "block65-tools.typedPrompt";
+
+// A read that names a count gives each row its UUID, and this is the highest count it takes
+const MAX_ROWS = 4096;
 
 // Claude Code's note around the message. Should its wording change, the note is kept too
 const NOTE =
@@ -20,19 +24,12 @@ function parseDelivery({ content }: SessionAppendMessage) {
 		.replace(NOTE, "$1");
 }
 
-async function saveMidTurnMessage(
+async function logUnlessKept(
 	$: EngineInterface,
-	message: SessionAppendMessage,
+	appending: ReturnType<EngineInterface["session"]["append"]>,
 ) {
 	try {
-		const kept = await $.session.append({
-			message: {
-				type: "system",
-				name: "block65-tools.midTurn",
-				content: [],
-				data: parseDelivery(message),
-			},
-		});
+		const kept = await appending;
 
 		if (kept.deny !== undefined) {
 			$.ui.log(
@@ -40,20 +37,55 @@ async function saveMidTurnMessage(
 			);
 		}
 	} catch (err) {
-		// NOTE: only a later handover needs the copy, and the message itself was delivered
+		// NOTE: only a later handover needs the row, and the message itself reached the session
 		const reason = err instanceof Error ? err.message : "unknown error";
 		$.ui.log(`A message will be missing from the next handover: ${reason}`);
 	}
 }
 
-function isTypedMidTurnMessage({
-	message,
-	origin,
-	agentId,
-}: SessionAppendInput) {
+// Each append spells out its row's name, since the engine refuses a name passed in as a value
+async function saveMidTurnMessage(
+	$: EngineInterface,
+	message: SessionAppendMessage,
+) {
+	await logUnlessKept(
+		$,
+		$.session.append({
+			message: {
+				type: "system",
+				name: "block65-tools.midTurn",
+				content: [],
+				data: parseDelivery(message),
+			},
+		}),
+	);
+}
+
+async function saveTypedPromptId($: EngineInterface, uuid: string) {
+	await logUnlessKept(
+		$,
+		$.session.append({
+			message: {
+				type: "system",
+				name: "block65-tools.typedPrompt",
+				content: [],
+				data: uuid,
+			},
+		}),
+	);
+}
+
+// Reads the sender that the engine stamped, since any sender can write text that looks typed
+function isSentByUser({ origin, agentId }: SessionAppendInput) {
 	const isTyped = origin.kind === "composer" || origin.kind === "bridge";
 
-	return isTyped && message.name === "queued_command" && agentId === undefined;
+	return isTyped && agentId === undefined;
+}
+
+function isTypedPrompt(e: SessionAppendInput) {
+	return (
+		isSentByUser(e) && e.message.type === "user" && e.message.isMeta !== true
+	);
 }
 
 // $.session.messages() leaves out what the user types while a turn runs. Kept on delivery, since
@@ -62,12 +94,58 @@ export function registerMidTurnMessages(on: On) {
 	on("session.append", { door: "delivery" }, async ($, e, next) => {
 		const kept = await next(e);
 
-		if (isTypedMidTurnMessage(e) && kept.message) {
+		const isQueued = e.message.name === "queued_command";
+
+		if (isSentByUser(e) && isQueued && kept.message) {
 			await saveMidTurnMessage($, kept.message);
 		}
 
 		return kept;
 	});
+}
+
+// A prompt that starts a turn is in $.session.messages(), yet without its sender. Its row is
+// named here by UUID, so that a handover can tell it from a relayed or scheduled prompt
+export function registerTypedPrompts(on: On) {
+	on("session.append", { door: "prompt" }, async ($, e, next) => {
+		const kept = await next(e);
+
+		if (isTypedPrompt(e) && kept.uuid !== undefined) {
+			await saveTypedPromptId($, kept.uuid);
+		}
+
+		return kept;
+	});
+}
+
+async function readTypedPromptIds($: EngineInterface) {
+	const rows = await $.session.messages({ name: TYPED_PROMPT });
+
+	if ("deny" in rows) {
+		throw new Error(rows.deny);
+	}
+
+	const ids = rows
+		.map(({ data }) => data)
+		.filter((data) => typeof data === "string");
+
+	return ids.length > 0 ? new Set(ids) : undefined;
+}
+
+// Undefined for a session with none on record, such as an older one. Empty after a failed read,
+// which leaves every prompt unquoted
+export async function listTypedPromptIds($: EngineInterface) {
+	try {
+		return await readTypedPromptIds($);
+	} catch (err) {
+		// NOTE: a handover without the latest messages is worth more than none
+		const reason = err instanceof Error ? err.message : "unknown error";
+		$.ui.log(
+			`The latest messages are left out of the handover, since who sent them could not be read: ${reason}`,
+		);
+
+		return new Set<string>();
+	}
 }
 
 // Undefined once a compaction or a rewind has left the row behind
@@ -79,6 +157,16 @@ async function findInsertIndex(
 	const later = uuid && (await $.session.messages({ after: uuid }));
 
 	return Array.isArray(later) ? total - later.length : undefined;
+}
+
+async function readMessages($: EngineInterface) {
+	const rows = await $.session.messages({ last: MAX_ROWS });
+
+	if ("deny" in rows) {
+		throw new Error(rows.deny);
+	}
+
+	return rows;
 }
 
 async function insertMidTurnMessages(
@@ -123,7 +211,7 @@ export async function listMessages(
 	let messages: readonly SessionMessage[] = [];
 
 	try {
-		messages = await $.session.messages();
+		messages = await readMessages($);
 
 		return await insertMidTurnMessages($, messages);
 	} catch (err) {

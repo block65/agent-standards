@@ -6,7 +6,11 @@ import type {
 	SessionPromptCache,
 } from "claude-code";
 import { fence } from "./fence.ts";
-import { listMessages, registerMidTurnMessages } from "./handover-messages.ts";
+import {
+	listMessages,
+	registerMidTurnMessages,
+	registerTypedPrompts,
+} from "./handover-messages.ts";
 import { formatRecap } from "./handover-recap.ts";
 import { formatRecentTurns } from "./handover-recent.ts";
 import {
@@ -399,6 +403,7 @@ export function registerHandover(on: On) {
 	let cachedModel: string | undefined;
 
 	registerMidTurnMessages(on);
+	registerTypedPrompts(on);
 
 	on("turn.complete", async ($, e, next) => {
 		if (e.agentId === undefined) {
