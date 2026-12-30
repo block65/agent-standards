@@ -10,7 +10,11 @@ const SCAN_AGAIN = "Scan again";
 const CLEAR_ANYWAY = "Clear anyway";
 const KEEP_CONVERSATION = "Keep conversation";
 
-export type SecretScan = { secrets: readonly string[]; failure?: string };
+export type SecretScan = {
+	secrets: readonly string[];
+	failure?: string;
+	shouldAsk?: boolean;
+};
 
 function listHits(stdout: string) {
 	const hits = [...stdout.matchAll(FINGERPRINT)].map(
@@ -40,9 +44,14 @@ async function runGitleaks($: EngineInterface, path: string) {
 		return { secrets: listHits(stdout) };
 	}
 
+	// A scan that ran and broke proves nothing, so the user decides, as for a hit
 	return exitCode === 0
 		? { secrets: [] }
-		: { secrets: [], failure: `gitleaks exited with ${exitCode}` };
+		: {
+				secrets: [],
+				failure: `gitleaks exited with ${exitCode}`,
+				shouldAsk: true,
+			};
 }
 
 export async function scanForSecrets($: EngineInterface, path: string) {
@@ -67,8 +76,12 @@ export function logScanFailure($: EngineInterface, scan: SecretScan) {
 	}
 }
 
-export function formatClearStatus({ secrets }: SecretScan) {
-	return secrets.length > 0
+function requiresAnswer({ secrets, shouldAsk }: SecretScan) {
+	return secrets.length > 0 || shouldAsk === true;
+}
+
+export function formatClearStatus(scan: SecretScan) {
+	return requiresAnswer(scan)
 		? "Nothing cleared yet."
 		: "Clearing the conversation to it.";
 }
@@ -85,7 +98,7 @@ export function formatScan({ secrets, failure }: SecretScan) {
 async function askToClear($: EngineInterface, path: string, scan: SecretScan) {
 	try {
 		return await $.ui.ask(
-			`${formatScan(scan)} If one is real, edit ${path} first. Clear the conversation to this handover?`,
+			`${formatScan(scan)} If it holds a real secret, edit ${path} first. Clear the conversation to this handover?`,
 			[SCAN_AGAIN, CLEAR_ANYWAY, KEEP_CONVERSATION],
 		);
 	} catch (err) {
@@ -97,28 +110,31 @@ async function askToClear($: EngineInterface, path: string, scan: SecretScan) {
 	}
 }
 
-// Lets the user fix the file or accept a false positive
+// A failed scan proves nothing, and leaves the known secrets standing
+async function rescan($: EngineInterface, path: string, scan: SecretScan) {
+	const next = await scanForSecrets($, path);
+
+	return next.failure ? { ...scan, failure: next.failure } : next;
+}
+
+// Lets the user fix the file or accept a false positive. Returns the latest
+// scan when the conversation may be cleared, and undefined when it is kept
 export async function confirmClear(
 	$: EngineInterface,
 	path: string,
 	scan: SecretScan,
-): Promise<boolean> {
-	if (scan.secrets.length === 0) {
-		return true;
+): Promise<SecretScan | undefined> {
+	if (!requiresAnswer(scan)) {
+		return scan;
 	}
 
 	const answer = await askToClear($, path, scan);
 
-	if (answer !== SCAN_AGAIN) {
-		return answer === CLEAR_ANYWAY;
+	if (answer === SCAN_AGAIN) {
+		const next = await rescan($, path, scan);
+
+		return confirmClear($, path, next);
 	}
 
-	const next = await scanForSecrets($, path);
-
-	// A failed scan proves nothing, and leaves the known secrets standing
-	return confirmClear(
-		$,
-		path,
-		next.failure ? { ...next, secrets: scan.secrets } : next,
-	);
+	return answer === CLEAR_ANYWAY ? scan : undefined;
 }

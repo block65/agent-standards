@@ -901,7 +901,7 @@ test("a possible secret stops the clearing and is named without its value", asyn
 		`${path}. Nothing cleared yet. Possible secrets: line 3 (github-pat)`,
 	);
 	expect(world.questions[0]).toContain(
-		`Possible secrets: line 3 (github-pat). If one is real, edit ${path} first`,
+		`Possible secrets: line 3 (github-pat). If it holds a real secret, edit ${path} first`,
 	);
 	expect(
 		[result.text, ...world.questions, ...world.logs].join(""),
@@ -979,24 +979,51 @@ test("--keep names a possible secret and asks nothing", async ($, on) => {
 	expect(world.questions).toEqual([]);
 });
 
-test("without a working gitleaks the conversation is cleared, with a notice", async ($, on) => {
+test("without gitleaks the conversation is cleared, with a notice", async ($, on) => {
 	const world = mockEngine(on, answered(`facts\n${END}`));
 
 	world.scan = () => {
 		throw new Error("gitleaks not found");
 	};
 	await $.command.run(handover());
+	await world.clock.advance(200);
+
+	// A real clearing wipes the screen, so the notice has to come after it
+	expect(world.logs.at(-1)).toContain(
+		"Not checked for secrets: gitleaks is missing",
+	);
+	expect(world.loads.length).toBe(1);
+	expect(world.questions).toEqual([]);
+});
+
+test("a scan that ran and failed asks before anything is cleared", async ($, on) => {
+	const world = mockEngine(on, answered(`facts\n${END}`));
 	world.scan = () => ({ exitCode: 1, stdout: "" });
+	world.answers = ["Keep conversation"];
+
+	const result = await $.command.run(handover());
+	await world.clock.advance(200);
+
+	expect(result.text).toContain("Nothing cleared yet.");
+	expect(world.questions.length).toBe(1);
+	expect(world.questions[0]).toContain("gitleaks exited with 1");
+	expect(world.loads).toEqual([]);
+});
+
+test("a clean second scan leaves no notice of the first one failing", async ($, on) => {
+	const world = mockEngine(on, answered(`facts\n${END}`));
+	world.scan = () =>
+		world.questions.length === 0
+			? { exitCode: 1, stdout: "" }
+			: { exitCode: 0, stdout: "" };
+	world.answers = ["Scan again"];
+
 	await $.command.run(handover());
 	await world.clock.advance(200);
 
-	// A real clearing wipes the screen, so the notices have to come after it
-	expect(world.logs.at(-1)).toContain("gitleaks exited with 1");
-	expect(world.logs.join("\n")).toContain(
-		"Not checked for secrets: gitleaks is missing",
-	);
-	expect(world.loads.length).toBe(2);
-	expect(world.questions).toEqual([]);
+	expect(world.questions.length).toBe(1);
+	expect(world.loads.length).toBe(1);
+	expect(world.logs.join("\n")).not.toContain("Not checked for secrets");
 });
 
 test("a failed second scan does not count as clean", async ($, on) => {
