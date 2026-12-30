@@ -8,6 +8,8 @@ import { expect, mock, test } from "claude-code/testing";
 import { formatRecap } from "../hooks/commands/handover-recap.ts";
 
 const END = "<!-- end of handover -->";
+const PREVIOUS_PATH = "/home/someone/.claude/handovers/earlier.md";
+const SECRET = crypto.randomUUID();
 
 function answered(text: string): ModelForkResult {
 	return {
@@ -24,6 +26,7 @@ function answered(text: string): ModelForkResult {
 
 // Stands in for the engine beneath the plugin
 function core(on: On, reply: ModelForkResult, shortReply = reply) {
+	const session = crypto.randomUUID();
 	const cache: SessionPromptCache = {
 		isWarm: true,
 		ttl: "1h",
@@ -34,14 +37,28 @@ function core(on: On, reply: ModelForkResult, shortReply = reply) {
 		model: "claude-opus-5-6",
 		messages: new Array<SessionMessage>(),
 		shortened: new Array<string>(),
-		session: crypto.randomUUID(),
+		session,
 		prompts: new Array<string>(),
 		files: new Map<string, unknown>(),
+		previous: "# Handover: earlier\n" as string | undefined,
 		logs: new Array<string>(),
 		loads: new Array<readonly SessionMessage[] | undefined>(),
 		clock: mock.clock(on, { now: Math.floor(Math.random() * 2e12) }),
 	};
 	mock.env(on, { HOME: "/home/someone" });
+	mock.store(on, { [`handover:${session}`]: PREVIOUS_PATH });
+	on("fs.read", (_, e) => {
+		const text = world.previous;
+
+		if (e.path !== PREVIOUS_PATH || text === undefined) {
+			throw new Error("no such file");
+		}
+
+		return { value: text };
+	});
+	on("session.redact", (_, e) => ({
+		value: e.text.replaceAll(SECRET, "[REDACTED]"),
+	}));
 	on("session.id", () => ({ value: world.session }));
 	on("session.root", () => ({ value: "/work/Some Project" }));
 	on("ui.log", (_, e) => {
@@ -179,12 +196,13 @@ test("a refused clear says why", async ($, on) => {
 // Only the engine can complete a load, so the recap is tested below the command
 test("the recap names the work, the next step and what is open", () => {
 	const recap = formatRecap(
-		"# Handover: fix the parser, today\n## Open with the user\n- Ship it?\n## Next step\nRun\nthe tests\n",
+		"# Handover: fix the parser, today\n## Original task\n> Make it fast\n## Open with the user\n- Ship it?\n## Next step\nRun\nthe tests\n",
 		"/x.md",
 	);
 
 	expect(recap).toEqual([
 		"This session starts from a handover: fix the parser, today",
+		"Original task: Make it fast",
 		"Next step: Run the tests",
 		"Open with you: Ship it?",
 		"Full text: /x.md",
@@ -295,4 +313,88 @@ test("a resumed session, which cannot be forked, is sent shortened", async ($, o
 
 	expect(world.shortened.length).toBe(1);
 	expect(world.files.size).toBe(1);
+});
+
+const earlier = `# Handover: earlier
+## Original task
+> make the parser fast
+
+(2026-12-01)
+
+## Standing rules
+- "never push"
+`;
+
+test("the original task survives a later handover word for word", async ($, on) => {
+	const world = core(
+		on,
+		answered(
+			`# Handover: x\n## Original task\n> fix the docs\n\n## Next step\nship\n${END}`,
+		),
+	);
+	world.previous = earlier;
+
+	await $.command.run(handover());
+
+	const text = [...world.files.values()][0];
+	expect(text).toContain(
+		"# Handover: x\n## Original task\n> make the parser fast\n\n(2026-12-01)\n\n## Next step\nship",
+	);
+	expect(text).not.toContain("fix the docs");
+	expect(text).toContain(PREVIOUS_PATH);
+});
+
+test("the original task survives a reply that leaves it out", async ($, on) => {
+	const world = core(on, answered(`# Handover: x\n${END}`));
+	world.previous = earlier;
+
+	await $.command.run(handover());
+
+	expect([...world.files.values()][0]).toContain("> make the parser fast");
+});
+
+test("a shortened conversation comes with the earlier handover", async ($, on) => {
+	const world = core(on, answered(`facts\n${END}`));
+	world.previous = earlier;
+	world.cache.isWarm = false;
+	world.messages = longSession();
+
+	await $.command.run(handover());
+
+	expect(world.shortened[0]).toContain('"never push"');
+});
+
+test("a missing earlier handover is reported, and the new one is still written", async ($, on) => {
+	const world = core(on, answered(`facts\n${END}`));
+	world.previous = undefined;
+
+	await $.command.run(handover("--keep"));
+
+	expect(world.files.size).toBe(1);
+	expect(world.logs[0]).toContain(PREVIOUS_PATH);
+});
+
+function say(role: SessionMessage["role"], text: string): SessionMessage {
+	return { role, text, toolUses: [] };
+}
+
+test("the latest messages are kept word for word, without secrets", async ($, on) => {
+	const world = core(on, answered(`facts\n${END}`));
+	world.messages = [
+		...Array.from({ length: 5 }, (_, i) => say("user", `ask ${i}`)),
+		say("assistant", "looking"),
+		say("user", "<task-notification>done</task-notification>"),
+		say("assistant", "the answer"),
+		say("user", `two lines\nand ${SECRET}`),
+	];
+
+	await $.command.run(handover());
+
+	const text = [...world.files.values()][0];
+	expect(text).toContain("> ask 1");
+	expect(text).not.toContain("> ask 0");
+	expect(text).toContain("> the answer");
+	expect(text).not.toContain("looking");
+	expect(text).not.toContain("task-notification");
+	expect(text).toContain("> two lines\n> and [REDACTED]");
 });
