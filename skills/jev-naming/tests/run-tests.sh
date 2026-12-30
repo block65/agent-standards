@@ -167,7 +167,7 @@ def objections(name, **scores):
 for check, (cut, _) in jev.CHECKS.items():
     assert objections("footer", **{check: cut}) == [check], check
     assert objections("footer", **{check: cut - 0.01}) == [], check
-for name in ("getFooter", "to_footer", "isStored", "has_footer", "dangerousCreateFooter", "maybe_fetch_footer", "_build_footer"):
+for name in ("getFooter", "to_footer", "isStored", "has_footer", "dangerousCreateFooter", "maybe_fetch_footer", "_build_footer", "mockFooter"):
     assert objections(name, noun=0.9) == [], name
 for name in ("storedFooter", "maybeFooter", "tokenFooter", "issueFooter"):
     assert objections(name, noun=0.9) == ["noun"], name

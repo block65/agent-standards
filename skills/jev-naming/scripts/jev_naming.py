@@ -37,7 +37,7 @@ PREDICATES = {"is", "are", "has", "have", "can", "should", "was", "were", "does"
 VERBS_FILE = Path(__file__).resolve().parent.parent / "house-verbs.md"
 HOUSE_VERBS = {
     "get", "list", "create", "update", "delete", "fetch", "write", "upload", "build", "format", "parse",
-    "serialize", "encode", "decode", "to", "is", "assert", "expect", "make", "handle", "resolve", "run",
+    "serialize", "encode", "decode", "to", "is", "assert", "expect", "make", "mock", "handle", "resolve", "run",
 }
 
 # The score from which each check objects, and the rule it prints

@@ -55,7 +55,7 @@ follow the names printed under the objection, which no check objected to.
 How far to trust each check, from reviewing its objections to this repository's
 own code with the scores in view:
 
-- `noun` and `untrue` are likely right: 12 of 14 and 3 of 4 were.
+- `noun` and `untrue` are likely right: 12 of 13 and 3 of 4 were.
 - `ambiguous` is a question to check: 15 of 31 were right. Most of the wrong ones
   objected to the project's own terms or to a product name, so dismiss it when
   the word is one the project defines. A higher score is not proof.
