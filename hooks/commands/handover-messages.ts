@@ -6,7 +6,7 @@ import type {
 	SessionMessage,
 } from "claude-code";
 
-const MID_TURN = "block65-tools.midTurn";
+export const MID_TURN = "block65-tools.midTurn";
 
 // Claude Code's note around the message. Should its wording change, the note is kept too
 const NOTE =
@@ -22,7 +22,7 @@ function parseDelivery({ content }: SessionAppendMessage) {
 
 async function keepMidTurn($: EngineInterface, message: SessionAppendMessage) {
 	try {
-		await $.session.append({
+		const kept = await $.session.append({
 			message: {
 				type: "system",
 				name: "block65-tools.midTurn",
@@ -30,6 +30,12 @@ async function keepMidTurn($: EngineInterface, message: SessionAppendMessage) {
 				data: parseDelivery(message),
 			},
 		});
+
+		if (kept.deny !== undefined) {
+			$.ui.log(
+				`A message will be missing from the next handover: ${kept.deny}`,
+			);
+		}
 	} catch (err) {
 		// NOTE: only a later handover needs the copy, and the message itself was delivered
 		const reason = err instanceof Error ? err.message : "unknown error";
@@ -37,10 +43,10 @@ async function keepMidTurn($: EngineInterface, message: SessionAppendMessage) {
 	}
 }
 
-function isTypedMidTurn({ message, origin }: SessionAppendInput) {
+function isTypedMidTurn({ message, origin, agentId }: SessionAppendInput) {
 	const isTyped = origin.kind === "composer" || origin.kind === "bridge";
 
-	return isTyped && message.name === "queued_command";
+	return isTyped && message.name === "queued_command" && agentId === undefined;
 }
 
 // $.session.messages() leaves out what the user types while a turn runs. Kept on delivery, since
@@ -68,9 +74,10 @@ async function findPlace(
 	return Array.isArray(later) ? total - later.length : undefined;
 }
 
-// Puts each message typed during a turn back where it was sent
-export async function listMessages($: EngineInterface) {
-	const messages = await $.session.messages();
+async function placeMidTurn(
+	$: EngineInterface,
+	messages: readonly SessionMessage[],
+) {
 	const rows = await $.session.messages({ name: MID_TURN });
 
 	if ("deny" in rows) {
@@ -90,10 +97,30 @@ export async function listMessages($: EngineInterface) {
 				role: "user",
 				text,
 				toolUses: [],
+				name: MID_TURN,
 			}));
 
 	return [
 		...messages.flatMap((message, index) => [...findTyped(index), message]),
 		...findTyped(messages.length),
 	];
+}
+
+// Includes each message typed during a turn, back where it was sent
+export async function listMessages(
+	$: EngineInterface,
+): Promise<readonly SessionMessage[]> {
+	let messages: readonly SessionMessage[] = [];
+
+	try {
+		messages = await $.session.messages();
+
+		return await placeMidTurn($, messages);
+	} catch (err) {
+		// NOTE: a handover from what could be read is worth more than none
+		const reason = err instanceof Error ? err.message : "unknown error";
+		$.ui.log(`Some messages could not be read for the handover: ${reason}`);
+
+		return messages;
+	}
 }

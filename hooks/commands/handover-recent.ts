@@ -1,6 +1,8 @@
 import type { EngineInterface, SessionMessage } from "claude-code";
-import { listMessages } from "./handover-messages.ts";
+import { MID_TURN } from "./handover-messages.ts";
+import { findSection, LATEST_MESSAGES } from "./handover-sections.ts";
 import { keepStart } from "./handover-transcript.ts";
+import { isInjected } from "./injected.ts";
 
 const RECENT_TURNS = 5;
 const TURN_CHARS = 4000;
@@ -8,26 +10,20 @@ const TURN_CHARS = 4000;
 // A longer text makes $.session.redact reject
 const REDACT_CHARS = 100_000;
 
-// Filed under the user, though nobody typed them
-const INJECTED = new RegExp(
-	`^\\s*(?:${[
-		"<(?:task-notification|system-reminder|command-|local-command|bash-|artifact-content)",
-		"Another Claude session sent a message",
-		"This session is being continued from a previous conversation",
-		"Base directory for this skill:",
-		String.raw`\[Cross-session `,
-		String.raw`\[Request interrupted`,
-	].join("|")})`,
-);
-
 function hasText(message: SessionMessage, role: SessionMessage["role"]) {
 	return message.role === role && message.text.trim() !== "";
 }
 
-function listRecentTurns(messages: readonly SessionMessage[]) {
-	const asks = messages.filter(
-		(message) => hasText(message, "user") && !INJECTED.test(message.text),
+// A message kept during a turn is known to be typed, even if it opens like an injected one
+function isTyped(message: SessionMessage) {
+	return (
+		hasText(message, "user") &&
+		(message.name === MID_TURN || !isInjected(message.text))
 	);
+}
+
+function listRecentTurns(messages: readonly SessionMessage[]) {
+	const asks = messages.filter((message) => isTyped(message));
 
 	return asks.slice(-RECENT_TURNS).map((ask) => {
 		const next = asks[asks.indexOf(ask) + 1];
@@ -40,35 +36,47 @@ function listRecentTurns(messages: readonly SessionMessage[]) {
 	});
 }
 
-async function quote($: EngineInterface, text: string) {
-	const masked = await $.session.redact(text.slice(0, REDACT_CHARS));
-
-	return keepStart(masked.trim(), TURN_CHARS).replaceAll(/^/gm, "> ");
-}
-
-async function formatRecentTurns($: EngineInterface) {
-	const messages = await listMessages($);
-
-	const turns = await Promise.all(
-		listRecentTurns(messages).map(async ({ ask, reply }) => {
-			const user = `User:\n${await quote($, ask.text)}`;
-
-			return reply ? `${user}\n\nReply:\n${await quote($, reply.text)}` : user;
-		}),
-	);
-
-	return turns.join("\n\n");
-}
-
-// Word for word, since a summary loses what the user said last
-export async function readRecentTurns($: EngineInterface) {
+async function quote($: EngineInterface, speaker: string, text: string) {
 	try {
-		return await formatRecentTurns($);
+		const masked = await $.session.redact(text.slice(0, REDACT_CHARS));
+		const kept = keepStart(masked.trim(), TURN_CHARS);
+
+		return `${speaker}:\n${kept.replaceAll(/^/gm, "> ")}`;
 	} catch (err) {
 		// NOTE: text that cannot be masked is left out, and the rest of the handover still holds
 		const reason = err instanceof Error ? err.message : "unknown error";
-		$.ui.log(`Latest messages left out of the handover: ${reason}`);
+		$.ui.log(`A message was left out of the handover: ${reason}`);
 
-		return "";
+		return undefined;
 	}
+}
+
+// Every quoted line starts with ">", so a bare "User:" can only open a turn
+function listEarlierTurns(previous: string) {
+	const section = findSection(previous, LATEST_MESSAGES);
+
+	return section
+		? section.split(/^(?=User:$)/m).map((turn) => turn.trim())
+		: [];
+}
+
+// Word for word, since a summary loses what the user said last. A short session leaves room for
+// the latest turns of the handover it started from
+export async function formatRecentTurns(
+	$: EngineInterface,
+	messages: readonly SessionMessage[],
+	previous: string | undefined,
+) {
+	const quoted = await Promise.all(
+		listRecentTurns(messages).map(async ({ ask, reply }) => {
+			const user = await quote($, "User", ask.text);
+			const answer = reply && (await quote($, "Reply", reply.text));
+
+			return user && answer ? `${user}\n\n${answer}` : user;
+		}),
+	);
+	const turns = quoted.filter((turn) => turn !== undefined);
+	const earlier = previous ? listEarlierTurns(previous) : [];
+
+	return [...earlier, ...turns].slice(-RECENT_TURNS).join("\n\n");
 }

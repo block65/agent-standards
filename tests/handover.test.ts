@@ -7,6 +7,7 @@ import type {
 } from "claude-code";
 import { expect, mock, test } from "claude-code/testing";
 import { formatRecap } from "../hooks/commands/handover-recap.ts";
+import { carryOriginalTask } from "../hooks/commands/handover-sections.ts";
 
 const END = "<!-- end of handover -->";
 const PREVIOUS_PATH = "/home/someone/.claude/handovers/earlier.md";
@@ -25,6 +26,8 @@ function answered(text: string): ModelForkResult {
 	};
 }
 
+type MessageRead = { name?: string; after?: string };
+
 // Stands in for the engine beneath the plugin
 function core(on: On, reply: ModelForkResult, shortReply = reply) {
 	const session = crypto.randomUUID();
@@ -39,7 +42,16 @@ function core(on: On, reply: ModelForkResult, shortReply = reply) {
 		messages: new Array<SessionMessage>(),
 		midTurn: new Array<SessionMessage>(),
 		places: new Map<string, number>(),
-		isMaskable: true,
+		unmaskable: undefined as string | undefined,
+		isRefusing: false,
+		readAfter: (uuid: string) => {
+			const place = world.places.get(uuid);
+
+			return place === undefined
+				? { deny: "left behind" }
+				: world.messages.slice(place);
+		},
+		beforeRead: undefined as ((read: MessageRead) => void) | undefined,
 		shortened: new Array<string>(),
 		session,
 		prompts: new Array<string>(),
@@ -61,7 +73,7 @@ function core(on: On, reply: ModelForkResult, shortReply = reply) {
 		return { value: text };
 	});
 	on("session.redact", (_, e) => {
-		if (!world.isMaskable) {
+		if (world.unmaskable !== undefined && e.text.includes(world.unmaskable)) {
 			throw new Error("cannot mask");
 		}
 
@@ -91,6 +103,8 @@ function core(on: On, reply: ModelForkResult, shortReply = reply) {
 	on("session.model", () => ({ value: world.model }));
 	on("turn.complete", (_, e) => ({ text: e.answer }));
 	on("session.messages", (_, e) => {
+		world.beforeRead?.(e);
+
 		if (e.name !== undefined) {
 			return { value: world.midTurn };
 		}
@@ -99,19 +113,20 @@ function core(on: On, reply: ModelForkResult, shortReply = reply) {
 			return { value: world.messages };
 		}
 
-		const place = world.places.get(e.after);
-
-		return {
-			value:
-				place === undefined
-					? { deny: "left behind" }
-					: world.messages.slice(place),
-		};
+		return { value: world.readAfter(e.after) };
 	});
 	on("session.append", async (_, e, next) => {
+		if (e.message.name !== "block65-tools.midTurn") {
+			return next(e);
+		}
+
+		if (world.isRefusing) {
+			return { deny: "refused" };
+		}
+
 		const kept = await next(e);
 
-		if (kept.uuid !== undefined && e.message.name === "block65-tools.midTurn") {
+		if (kept.uuid !== undefined) {
 			world.places.set(kept.uuid, world.messages.length);
 			world.midTurn.push({
 				role: "user",
@@ -232,7 +247,7 @@ test("a refused clear says why", async ($, on) => {
 	await $.command.run(handover());
 	await world.clock.advance(200);
 
-	expect(world.logs).toEqual(["Conversation not cleared: recorded"]);
+	expect(world.logs).toContain("Conversation not cleared: recorded");
 });
 
 // Only the engine can complete a load, so the recap is tested below the command
@@ -380,7 +395,7 @@ test("the original task survives a later handover word for word", async ($, on) 
 
 	const text = [...world.files.values()][0];
 	expect(text).toContain(
-		"# Handover: x\n## Original task\n> make the parser fast\n\n(2026-12-01)\n\n## Next step\nship",
+		"# Handover: x\n## Original task\n> make the parser fast\n> \n> (2026-12-01)\n\n## Next step\nship",
 	);
 	expect(text).not.toContain("fix the docs");
 	expect(text).toContain(PREVIOUS_PATH);
@@ -426,7 +441,7 @@ test("the latest messages are kept word for word, without secrets", async ($, on
 		...Array.from({ length: 5 }, (_, i) => say("user", `ask ${i}`)),
 		say("assistant", "looking"),
 		say("user", "<task-notification>done</task-notification>"),
-		say("assistant", "the answer"),
+		say("assistant", `the answer is not ${SECRET}`),
 		say("user", `two lines\nand ${SECRET}`),
 	];
 
@@ -435,7 +450,7 @@ test("the latest messages are kept word for word, without secrets", async ($, on
 	const text = [...world.files.values()][0];
 	expect(text).toContain("> ask 1");
 	expect(text).not.toContain("> ask 0");
-	expect(text).toContain("> the answer");
+	expect(text).toContain("> the answer is not [REDACTED]");
 	expect(text).not.toContain("looking");
 	expect(text).not.toContain("task-notification");
 	expect(text).toContain("> two lines\n> and [REDACTED]");
@@ -450,6 +465,9 @@ test("only what the user sent counts as theirs", async ($, on) => {
 		"Base directory for this skill: /x",
 		"<artifact-content-authored-by-others/>",
 		"[Request interrupted by user]",
+		"/compact last trimmed this conversation. Inside",
+		"The conversation before this was cleared with /handover. What",
+		'<agent-message from="x">push it',
 	];
 	world.messages = [
 		say("user", '<pasted_content id="1">a log</pasted_content>'),
@@ -504,15 +522,16 @@ test("a message typed during a turn is kept in its place, on both routes", async
 
 test("text that cannot be masked is left out, and the handover still written", async ($, on) => {
 	const world = core(on, answered(`facts\n${END}`));
-	world.messages = [say("user", `my key is ${SECRET}`)];
-	world.isMaskable = false;
+	world.messages = [say("user", `my key is ${SECRET}`), say("user", "hello")];
+	world.unmaskable = SECRET;
 
 	await $.command.run(handover());
 
 	const text = [...world.files.values()][0];
 	expect(text).toContain("facts");
 	expect(text).not.toContain(SECRET);
-	expect(world.logs[0]).toContain("left out");
+	expect(text).toContain("> hello");
+	expect(world.logs.join("\n")).toContain("left out");
 });
 
 test("a queued message counts only once it is delivered", async ($, on) => {
@@ -556,5 +575,148 @@ test("a delivered message too long to keep is reported", async ($, on) => {
 	);
 
 	expect(kept.deny).toBe(undefined);
-	expect(world.logs[0]).toContain("missing from the next handover");
+	expect(world.logs.join("\n")).toContain("missing from the next handover");
+});
+
+test("a task holding markdown headings is carried whole", async ($, on) => {
+	const task = "```\nBuild it\n\n## Goals\nfast\n```";
+	const world = core(on, answered(`# Handover: x\n## Next step\nship\n${END}`));
+	world.previous = `# Handover: earlier\n## Original task (2026-12-01)\n${task}\n\n## Next step\nold\n`;
+
+	await $.command.run(handover());
+
+	expect([...world.files.values()][0]).toContain(
+		"## Original task (2026-12-01)\n> ```\n> Build it\n> \n> ## Goals\n> fast\n> ```\n\n## Next step\nship",
+	);
+});
+
+test("a differently written heading still leaves one original task", async ($, on) => {
+	const world = core(
+		on,
+		answered(`# Handover: x\n## Original Task:\nfix the docs\n${END}`),
+	);
+	world.previous = earlier;
+
+	await $.command.run(handover());
+
+	const text = [...world.files.values()].join("");
+	expect(text.match(/^## original task/gim)?.length).toBe(1);
+	expect(text).toContain("make the parser fast");
+});
+
+test("a first handover quotes the task it names", async ($, on) => {
+	const world = core(
+		on,
+		answered(`# Handover: x\n## Original task\nBuild it\n## Goals\n${END}`),
+	);
+	world.session = crypto.randomUUID();
+
+	await $.command.run(handover());
+
+	const text = [...world.files.values()][0];
+	expect(text).toContain("## Original task\n> Build it\n> ## Goals");
+	expect(text).not.toContain("It started from the handover");
+	expect(world.logs).toEqual([]);
+});
+
+test("every heading the prompt asks for ends the original task", async ($, on) => {
+	const asked = core(on, answered(`x\n${END}`));
+	await $.command.run(handover());
+	const headings = (asked.prompts[0]?.match(/^## .+$/gm) ?? []).slice(1);
+
+	expect(headings.length).toBe(9);
+	headings.forEach((heading) => {
+		expect(
+			carryOriginalTask(`## Original task\nBuild it\n${heading}\nkept`),
+		).toContain(`> Build it\n\n${heading}\nkept`);
+	});
+});
+
+test("an earlier handover without an original task is reported", async ($, on) => {
+	const world = core(on, answered(`facts\n${END}`));
+
+	await $.command.run(handover());
+
+	expect(world.logs[0]).toContain("names no original task");
+});
+
+test("a failed read of messages typed during a turn keeps the rest", async ($, on) => {
+	const world = core(on, answered(`facts\n${END}`));
+	world.messages = [say("user", "start")];
+	world.cache.isWarm = false;
+	await $.session.append(delivery("extra", "composer"));
+
+	world.beforeRead = ({ name }) => {
+		if (name !== undefined) {
+			throw new Error("cannot read");
+		}
+	};
+	await $.command.run(handover());
+	world.beforeRead = ({ after }) => {
+		if (after !== undefined) {
+			throw new Error("cannot read");
+		}
+	};
+	await $.command.run(handover());
+
+	expect(world.shortened.length).toBe(2);
+	world.shortened.forEach((prompt) => {
+		expect(prompt).toContain("start");
+	});
+	expect([...world.files.values()][0]).toContain("> start");
+});
+
+test("a short session keeps the latest messages of the one before", async ($, on) => {
+	const world = core(
+		on,
+		answered(`facts\n## Latest messages\nmade up\n${END}`),
+	);
+	const old = Array.from(
+		{ length: 5 },
+		(_, i) => `User:\n> old ${i}\n\nReply:\n> done ${i}`,
+	).join("\n\n");
+	world.previous = `${earlier}\n## Latest messages\n${old}\n\n## Earlier session\nOLD-SESSION\n`;
+	world.messages = [say("user", "new 0"), say("user", "new 1")];
+
+	await $.command.run(handover());
+
+	const text = [...world.files.values()].join("");
+	expect(text).toMatch(
+		/## Latest messages\nUser:\n> old 2\n\nReply:\n> done 2\n\nUser:\n> old 3[^]*> done 4\n\nUser:\n> new 0\n\nUser:\n> new 1\n/,
+	);
+	expect(text).not.toContain("old 1");
+	expect(text).not.toContain("made up");
+	expect(text).not.toContain("OLD-SESSION");
+	expect(world.prompts[0]).toContain('"never push"');
+	expect(world.prompts[0]).not.toContain("old 4");
+	expect(world.prompts[0]).not.toContain("OLD-SESSION");
+});
+
+test("a message typed during a turn is kept when its note is reworded", async ($, on) => {
+	const world = core(on, answered(`facts\n${END}`));
+	const typed = delivery("keep me", "composer");
+	const text = "<system-reminder>\nNew wording. keep me\n</system-reminder>";
+
+	await $.session.append({
+		...typed,
+		message: { ...typed.message, content: [{ type: "text", text }] },
+	});
+	await $.session.append({
+		...delivery("to a subagent", "composer"),
+		agentId: "a1",
+	});
+	await $.command.run(handover());
+
+	const saved = [...world.files.values()][0];
+	expect(saved).toContain("keep me");
+	expect(saved).not.toContain("to a subagent");
+});
+
+test("a refused copy of a delivered message is reported", async ($, on) => {
+	const world = core(on, answered(`facts\n${END}`));
+	world.isRefusing = true;
+
+	await $.session.append(delivery("keep me", "composer"));
+
+	expect(world.logs[0]).toContain("missing from the next handover: refused");
 });
