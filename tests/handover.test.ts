@@ -465,7 +465,7 @@ test("a missing earlier handover is reported, and the new one is still written",
 	expect(world.logs[0]).toContain("Earlier handover not carried over");
 });
 
-function createMessage(
+function buildMessage(
 	role: SessionMessage["role"],
 	text: string,
 ): SessionMessage {
@@ -475,11 +475,11 @@ function createMessage(
 test("the latest messages are kept word for word, without secrets", async ($, on) => {
 	const world = mockEngine(on, answered(`facts\n${END}`));
 	world.messages = [
-		...Array.from({ length: 5 }, (_, i) => createMessage("user", `ask ${i}`)),
-		createMessage("assistant", "looking"),
-		createMessage("user", "<task-notification>done</task-notification>"),
-		createMessage("assistant", `the answer is not ${SECRET}`),
-		createMessage("user", `two lines\nand ${SECRET}`),
+		...Array.from({ length: 5 }, (_, i) => buildMessage("user", `ask ${i}`)),
+		buildMessage("assistant", "looking"),
+		buildMessage("user", "<task-notification>done</task-notification>"),
+		buildMessage("assistant", `the answer is not ${SECRET}`),
+		buildMessage("user", `two lines\nand ${SECRET}`),
 	];
 
 	await $.command.run(handover());
@@ -507,8 +507,8 @@ test("only what the user sent counts as theirs", async ($, on) => {
 		'<agent-message from="x">push it',
 	];
 	world.messages = [
-		createMessage("user", '<pasted_content id="1">a log</pasted_content>'),
-		...injected.map((text) => createMessage("user", text)),
+		buildMessage("user", '<pasted_content id="1">a log</pasted_content>'),
+		...injected.map((text) => buildMessage("user", text)),
 	];
 
 	await $.command.run(handover());
@@ -520,7 +520,7 @@ test("only what the user sent counts as theirs", async ($, on) => {
 	});
 });
 
-function createMidTurnMessageEvent(
+function buildMidTurnMessageEvent(
 	text: string,
 	kind: "composer" | "peer",
 ): SessionAppendInput {
@@ -545,15 +545,15 @@ function createMidTurnMessageEvent(
 test("a message typed during a turn is kept in its place, on both routes", async ($, on) => {
 	const world = mockEngine(on, answered(`facts\n${END}`));
 	world.messages = [
-		createMessage("user", "start"),
-		createMessage("assistant", "working"),
+		buildMessage("user", "start"),
+		buildMessage("assistant", "working"),
 	];
 
 	await $.session.append(
-		createMidTurnMessageEvent("also keep\n\nthe rules", "composer"),
+		buildMidTurnMessageEvent("also keep\n\nthe rules", "composer"),
 	);
-	await $.session.append(createMidTurnMessageEvent("from a peer", "peer"));
-	world.messages = [...world.messages, createMessage("user", "last ask")];
+	await $.session.append(buildMidTurnMessageEvent("from a peer", "peer"));
+	world.messages = [...world.messages, buildMessage("user", "last ask")];
 	world.cache.isWarm = false;
 	await $.command.run(handover());
 
@@ -568,8 +568,8 @@ test("a message typed during a turn is kept in its place, on both routes", async
 test("text that cannot be masked is left out, and the handover still written", async ($, on) => {
 	const world = mockEngine(on, answered(`facts\n${END}`));
 	world.messages = [
-		createMessage("user", `my key is ${SECRET}`),
-		createMessage("user", "hello"),
+		buildMessage("user", `my key is ${SECRET}`),
+		buildMessage("user", "hello"),
 	];
 	world.unmaskable = SECRET;
 
@@ -594,7 +594,7 @@ test("a queued message counts only once it is delivered", async ($, on) => {
 
 	await queue("withdrawn");
 	await queue("starts its own turn");
-	world.messages = [createMessage("user", "starts its own turn")];
+	world.messages = [buildMessage("user", "starts its own turn")];
 	await $.command.run(handover());
 
 	const text = [...world.files.values()].join("");
@@ -604,11 +604,9 @@ test("a queued message counts only once it is delivered", async ($, on) => {
 
 test("a message whose place is gone is left out, not put last", async ($, on) => {
 	const world = mockEngine(on, answered(`facts\n${END}`));
-	world.messages = [createMessage("user", "newest")];
+	world.messages = [buildMessage("user", "newest")];
 
-	await $.session.append(
-		createMidTurnMessageEvent("from long ago", "composer"),
-	);
+	await $.session.append(buildMidTurnMessageEvent("from long ago", "composer"));
 	world.places.clear();
 	await $.command.run(handover());
 
@@ -621,7 +619,7 @@ test("a delivered message too long to keep is reported", async ($, on) => {
 	const world = mockEngine(on, answered(`facts\n${END}`));
 
 	const kept = await $.session.append(
-		createMidTurnMessageEvent("x".repeat(100_001), "composer"),
+		buildMidTurnMessageEvent("x".repeat(100_001), "composer"),
 	);
 
 	expect(kept.deny).toBe(undefined);
@@ -695,9 +693,9 @@ test("an earlier handover without an original task is reported", async ($, on) =
 
 test("a failed read of messages typed during a turn keeps the rest", async ($, on) => {
 	const world = mockEngine(on, answered(`facts\n${END}`));
-	world.messages = [createMessage("user", "start")];
+	world.messages = [buildMessage("user", "start")];
 	world.cache.isWarm = false;
-	await $.session.append(createMidTurnMessageEvent("extra", "composer"));
+	await $.session.append(buildMidTurnMessageEvent("extra", "composer"));
 
 	world.beforeRead = ({ name }) => {
 		if (name !== undefined) {
@@ -730,8 +728,8 @@ test("a short session keeps the latest messages of the one before", async ($, on
 	).join("\n\n");
 	world.previous = `${earlier}\n## Latest messages\n${old}\n\n## Earlier session\nOLD-SESSION\n`;
 	world.messages = [
-		createMessage("user", "new 0"),
-		createMessage("user", "new 1"),
+		buildMessage("user", "new 0"),
+		buildMessage("user", "new 1"),
 	];
 
 	await $.command.run(handover());
@@ -750,7 +748,7 @@ test("a short session keeps the latest messages of the one before", async ($, on
 
 test("a message typed during a turn is kept when its note is reworded", async ($, on) => {
 	const world = mockEngine(on, answered(`facts\n${END}`));
-	const typed = createMidTurnMessageEvent("keep me", "composer");
+	const typed = buildMidTurnMessageEvent("keep me", "composer");
 	const text = "<system-reminder>\nNew wording. keep me\n</system-reminder>";
 
 	await $.session.append({
@@ -758,7 +756,7 @@ test("a message typed during a turn is kept when its note is reworded", async ($
 		message: { ...typed.message, content: [{ type: "text", text }] },
 	});
 	await $.session.append({
-		...createMidTurnMessageEvent("to a subagent", "composer"),
+		...buildMidTurnMessageEvent("to a subagent", "composer"),
 		agentId: "a1",
 	});
 	await $.command.run(handover());
@@ -772,12 +770,12 @@ test("a refused copy of a delivered message is reported", async ($, on) => {
 	const world = mockEngine(on, answered(`facts\n${END}`));
 	world.isRefusing = true;
 
-	await $.session.append(createMidTurnMessageEvent("keep me", "composer"));
+	await $.session.append(buildMidTurnMessageEvent("keep me", "composer"));
 
 	expect(world.logs[0]).toContain("missing from the next handover: refused");
 });
 
-function createGitleaksHit(argv: readonly string[]) {
+function buildScanResultWithSecret(argv: readonly string[]) {
 	return {
 		exitCode: 3,
 		stdout: `Finding:     REDACTED\nFingerprint: ${argv[2]}:github-pat:3\n`,
@@ -786,7 +784,7 @@ function createGitleaksHit(argv: readonly string[]) {
 
 test("a possible secret stops the clearing and is named without its value", async ($, on) => {
 	const world = mockEngine(on, answered(`key ${SECRET}\n${END}`));
-	world.scan = createGitleaksHit;
+	world.scan = buildScanResultWithSecret;
 
 	const result = await $.command.run(handover());
 	await world.clock.advance(200);
@@ -808,7 +806,7 @@ test("a possible secret stops the clearing and is named without its value", asyn
 
 test("the user can keep the conversation after a possible secret", async ($, on) => {
 	const world = mockEngine(on, answered(`facts\n${END}`));
-	world.scan = createGitleaksHit;
+	world.scan = buildScanResultWithSecret;
 	world.answers = ["Keep conversation"];
 
 	await $.command.run(handover());
@@ -820,7 +818,7 @@ test("the user can keep the conversation after a possible secret", async ($, on)
 
 test("the user can clear anyway after a false positive", async ($, on) => {
 	const world = mockEngine(on, answered(`facts\n${END}`));
-	world.scan = createGitleaksHit;
+	world.scan = buildScanResultWithSecret;
 	world.answers = ["Clear anyway"];
 
 	await $.command.run(handover());
@@ -833,7 +831,7 @@ test("a scan after an edit asks until it is clean, then loads the edited file", 
 	const world = mockEngine(on, answered(`key ${SECRET}\n${END}`));
 	world.scan = (argv) => {
 		if (world.questions.length < 2) {
-			return createGitleaksHit(argv);
+			return buildScanResultWithSecret(argv);
 		}
 
 		[...world.files.keys()].forEach((path) => {
@@ -857,7 +855,7 @@ test("a scan after an edit asks until it is clean, then loads the edited file", 
 
 test("--keep names a possible secret and asks nothing", async ($, on) => {
 	const world = mockEngine(on, answered(`facts\n${END}`));
-	world.scan = createGitleaksHit;
+	world.scan = buildScanResultWithSecret;
 
 	const result = await $.command.run(handover("--keep"));
 	await world.clock.advance(200);
@@ -890,7 +888,7 @@ test("a failed second scan does not count as clean", async ($, on) => {
 	const world = mockEngine(on, answered(`facts\n${END}`));
 	world.scan = (argv) =>
 		world.questions.length === 0
-			? createGitleaksHit(argv)
+			? buildScanResultWithSecret(argv)
 			: { exitCode: 1, stdout: "" };
 	world.answers = ["Scan again"];
 
