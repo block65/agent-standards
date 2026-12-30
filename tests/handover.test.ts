@@ -1,6 +1,7 @@
 import type {
 	ModelForkResult,
 	On,
+	SessionAppendInput,
 	SessionMessage,
 	SessionPromptCache,
 } from "claude-code";
@@ -94,14 +95,23 @@ function core(on: On, reply: ModelForkResult, shortReply = reply) {
 			return { value: world.midTurn };
 		}
 
+		if (e.after === undefined) {
+			return { value: world.messages };
+		}
+
+		const place = world.places.get(e.after);
+
 		return {
-			value: world.messages.slice(e.after ? world.places.get(e.after) : 0),
+			value:
+				place === undefined
+					? { deny: "left behind" }
+					: world.messages.slice(place),
 		};
 	});
 	on("session.append", async (_, e, next) => {
 		const kept = await next(e);
 
-		if (kept.uuid !== undefined) {
+		if (kept.uuid !== undefined && e.message.name === "block65-tools.midTurn") {
 			world.places.set(kept.uuid, world.messages.length);
 			world.midTurn.push({
 				role: "user",
@@ -455,29 +465,41 @@ test("only what the user sent counts as theirs", async ($, on) => {
 	});
 });
 
+function delivery(text: string, kind: "composer" | "peer"): SessionAppendInput {
+	return {
+		message: {
+			type: "attachment",
+			name: "queued_command",
+			role: "user",
+			content: [
+				{
+					type: "text",
+					text: `<system-reminder>\nThe user sent a new message while you were working:\n${text}\n\nThis is how Claude Code surfaces messages the user sends mid-turn.\n</system-reminder>`,
+				},
+			],
+		},
+		door: "delivery",
+		origin: { kind },
+		uuid: crypto.randomUUID(),
+	};
+}
+
 test("a message typed during a turn is kept in its place, on both routes", async ($, on) => {
 	const world = core(on, answered(`facts\n${END}`));
-	const submit = {
-		text: "also keep the rules",
-		turnId: crypto.randomUUID(),
-		wait: false,
-	};
 	world.messages = [say("user", "start"), say("assistant", "working")];
 
-	await $.prompt.submit({ ...submit, origin: { kind: "composer" } });
-	await $.prompt.submit({
-		...submit,
-		text: "from a peer",
-		origin: { kind: "peer" },
-	});
+	await $.session.append(delivery("also keep\n\nthe rules", "composer"));
+	await $.session.append(delivery("from a peer", "peer"));
 	world.messages = [...world.messages, say("user", "last ask")];
 	world.cache.isWarm = false;
 	await $.command.run(handover());
 
-	const inOrder = /start[^]*working[^]*also keep the rules[^]*last ask/;
+	const inOrder =
+		/start[^]*working[^]*also keep\n(?:> )?\n(?:> )?the rules\n[^]*last ask/;
 	expect(world.shortened[0]).toMatch(inOrder);
 	expect([...world.files.values()][0]).toMatch(inOrder);
 	expect(world.shortened[0]).not.toContain("from a peer");
+	expect(world.shortened[0]).not.toContain("This is how Claude Code");
 });
 
 test("text that cannot be masked is left out, and the handover still written", async ($, on) => {
@@ -491,4 +513,48 @@ test("text that cannot be masked is left out, and the handover still written", a
 	expect(text).toContain("facts");
 	expect(text).not.toContain(SECRET);
 	expect(world.logs[0]).toContain("left out");
+});
+
+test("a queued message counts only once it is delivered", async ($, on) => {
+	const world = core(on, answered(`facts\n${END}`));
+	const queue = (text: string) =>
+		$.prompt.submit({
+			text,
+			turnId: crypto.randomUUID(),
+			wait: false,
+			origin: { kind: "composer" },
+		});
+
+	await queue("withdrawn");
+	await queue("starts its own turn");
+	world.messages = [say("user", "starts its own turn")];
+	await $.command.run(handover());
+
+	const text = [...world.files.values()].join("");
+	expect(text).not.toContain("withdrawn");
+	expect(text.split("starts its own turn").length).toBe(2);
+});
+
+test("a message whose place is gone is left out, not put last", async ($, on) => {
+	const world = core(on, answered(`facts\n${END}`));
+	world.messages = [say("user", "newest")];
+
+	await $.session.append(delivery("from long ago", "composer"));
+	world.places.clear();
+	await $.command.run(handover());
+
+	const text = [...world.files.values()][0];
+	expect(text).toContain("newest");
+	expect(text).not.toContain("from long ago");
+});
+
+test("a delivered message too long to keep is reported", async ($, on) => {
+	const world = core(on, answered(`facts\n${END}`));
+
+	const kept = await $.session.append(
+		delivery("x".repeat(100_001), "composer"),
+	);
+
+	expect(kept.deny).toBe(undefined);
+	expect(world.logs[0]).toContain("missing from the next handover");
 });

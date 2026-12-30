@@ -1,44 +1,71 @@
 import type {
 	EngineInterface,
 	On,
-	PromptSubmitInput,
+	SessionAppendInput,
+	SessionAppendMessage,
 	SessionMessage,
 } from "claude-code";
 
 const MID_TURN = "block65-tools.midTurn";
 
-function isTypedMidTurn({ origin, turnId, command }: PromptSubmitInput) {
-	const isTyped = origin.kind === "composer" || origin.kind === "bridge";
+// Claude Code's note around the message. Should its wording change, the note is kept too
+const NOTE =
+	/^<system-reminder>\n[^\n]*:\n([^]*)\n\nThis is how Claude Code [^]*$/;
 
-	return isTyped && turnId !== undefined && !command;
+function parseDelivery({ content }: SessionAppendMessage) {
+	return content
+		.map(({ text }) => (typeof text === "string" ? text : ""))
+		.join("\n")
+		.trim()
+		.replace(NOTE, "$1");
 }
 
-// $.session.messages() leaves out what the user types while a turn runs
+async function keepMidTurn($: EngineInterface, message: SessionAppendMessage) {
+	try {
+		await $.session.append({
+			message: {
+				type: "system",
+				name: "block65-tools.midTurn",
+				content: [],
+				data: parseDelivery(message),
+			},
+		});
+	} catch (err) {
+		// NOTE: only a later handover needs the copy, and the message itself was delivered
+		const reason = err instanceof Error ? err.message : "unknown error";
+		$.ui.log(`A message will be missing from the next handover: ${reason}`);
+	}
+}
+
+function isTypedMidTurn({ message, origin }: SessionAppendInput) {
+	const isTyped = origin.kind === "composer" || origin.kind === "bridge";
+
+	return isTyped && message.name === "queued_command";
+}
+
+// $.session.messages() leaves out what the user types while a turn runs. Kept on delivery, since
+// a queued message can be withdrawn, or start another turn
 export function registerMidTurnMessages(on: On) {
-	on("prompt.submit", async ($, e, next) => {
-		if (isTypedMidTurn(e)) {
-			await $.session.append({
-				message: {
-					type: "system",
-					name: "block65-tools.midTurn",
-					content: [],
-					data: e.text,
-				},
-			});
+	on("session.append", { door: "delivery" }, async ($, e, next) => {
+		const kept = await next(e);
+
+		if (isTypedMidTurn(e) && kept.message) {
+			await keepMidTurn($, kept.message);
 		}
 
-		return next(e);
+		return kept;
 	});
 }
 
-async function countLater($: EngineInterface, row: SessionMessage) {
-	if (row.uuid === undefined) {
-		return 0;
-	}
+// Undefined once a compaction or a rewind has left the row behind
+async function findPlace(
+	$: EngineInterface,
+	uuid: string | undefined,
+	total: number,
+) {
+	const later = uuid && (await $.session.messages({ after: uuid }));
 
-	const later = await $.session.messages({ after: row.uuid });
-
-	return "deny" in later ? 0 : later.length;
+	return Array.isArray(later) ? total - later.length : undefined;
 }
 
 // Puts each message typed during a turn back where it was sent
@@ -51,20 +78,22 @@ export async function listMessages($: EngineInterface) {
 	}
 
 	const typed = await Promise.all(
-		rows.map(async (row) => {
-			const later = await countLater($, row);
-			const text = typeof row.data === "string" ? row.data : "";
-
-			return {
-				index: messages.length - later - 0.5,
-				message: { role: "user", text, toolUses: [] } satisfies SessionMessage,
-			};
-		}),
+		rows.map(async ({ uuid, data }) => ({
+			place: await findPlace($, uuid, messages.length),
+			text: typeof data === "string" ? data : "",
+		})),
 	);
+	const findTyped = (index: number) =>
+		typed
+			.filter(({ place }) => place === index)
+			.map(({ text }): SessionMessage => ({
+				role: "user",
+				text,
+				toolUses: [],
+			}));
 
-	const placed = messages.map((message, index) => ({ index, message }));
-
-	return [...placed, ...typed]
-		.toSorted((a, b) => a.index - b.index)
-		.map(({ message }) => message);
+	return [
+		...messages.flatMap((message, index) => [...findTyped(index), message]),
+		...findTyped(messages.length),
+	];
 }
