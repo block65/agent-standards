@@ -11,7 +11,7 @@ meaning. Changing the wording moves the scores: check the cut-off again after.
 | get              | Reserved for a simple read, usually from the database.                                 |
 | update           | Updates a record in the database.                                                      |
 | fetch            | Implies I/O.                                                                           |
-| build            | Builds and returns an object, such as a schema.                                        |
+| build            | Puts together and returns a value, such as a schema.                                   |
 | resolve          | Needs computation or I/O. Not for a lookup.                                            |
 | parse, serialize | For custom or unknown shapes.                                                          |
 | encode, decode   | For bytes, and encodings such as hex and base64.                                       |

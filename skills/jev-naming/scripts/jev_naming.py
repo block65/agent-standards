@@ -45,7 +45,6 @@ CHECKS = {
     "noun": (0.7, "start with a verb for what the body does, not a noun for its result"),
     "untrue": (0.75, "the verb means what house-verbs.md says it means"),
     "ambiguous": (0.4, "no vague, ambiguous or invented words"),
-    "tense": (0.75, "no past or future tense: create_time, never created_at"),
     "number": (0.5, "a noun's number fits its verb: listCupboardItems, never listCupboard"),
 }
 
@@ -67,10 +66,6 @@ CONVENTION_QUESTIONS = {
     },
 }
 FORM_QUESTIONS = {
-    "tense": {
-        "type": "noul",
-        "instructions": "True or false: `function.name` contains a word in a past or future tense, or a participle used as an adjective, such as `created`, `signed`, `stored` or `expires`, where the plain form would do (`create time`, not `created at`).",
-    },
     "number": {
         "type": "noul",
         "instructions": "True or false: a noun in `function.name` is singular where it should be plural, or plural where it should be singular. Judge the word itself, not what the thing contains: `list` takes a plural noun, so `listCupboard` is wrong even though a cupboard holds many things, and `listCupboardItems` is right. A function that returns one thing takes a singular noun.",
@@ -531,10 +526,12 @@ def list_objections(name, scores):
     """Lists the checks that object to a name, given Jev's score for each."""
     unmarked = re.sub(r"^(maybe|dangerous)_?(?=[A-Za-z])", "", name)
     word = re.match(r"_*([a-z]*)", unmarked[:1].lower() + unmarked[1:])[1]
-    is_predicate = word in PREDICATES
-    # A name that starts with a verb is no noun, and `isProcessed` has no form without a tense
-    exempt = {"noun": is_predicate or word in HOUSE_VERBS, "tense": is_predicate}
-    return [check for check, (cut, _) in CHECKS.items() if scores[check] >= cut and not exempt.get(check)]
+    starts_with_verb = word in PREDICATES or word in HOUSE_VERBS
+    return [
+        check
+        for check, (cut, _) in CHECKS.items()
+        if scores[check] >= cut and not (check == "noun" and starts_with_verb)
+    ]
 
 
 def judge(function, conventions):

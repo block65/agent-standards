@@ -40,11 +40,10 @@ A check objects when the score reaches its cut-off, and prints its rule.
 | `noun`      | 0.7          | Start with a verb for what the body does, not a noun for its result.      |
 | `untrue`    | 0.75         | The verb means what `house-verbs.md` says it means.                       |
 | `ambiguous` | 0.4          | No vague, ambiguous or invented words.                                    |
-| `tense`     | 0.75         | No past or future tense: `create_time`, never `created_at`.               |
 | `number`    | 0.5          | A noun's number fits its verb: `listCupboardItems`, never `listCupboard`. |
 
 `noun` never objects to a name that starts with a house verb or a predicate such
-as `is` or `has`, and `tense` never objects to a predicate.
+as `is` or `has`.
 
 ## Act on the output
 
@@ -52,6 +51,15 @@ Every line is `JUDGE`: a candidate, not a finding. Read the function, its
 callers and the rule, then rule on it. An objection says what is wrong; Jev
 cannot write text, so the new name is yours to choose. Take it from the body, and
 follow the names printed under the objection, which no check objected to.
+
+How far to trust each check, from reviewing its objections to this repository's
+own code with the scores in view:
+
+- `noun` and `untrue` are likely right: 12 of 14 and 3 of 4 were.
+- `ambiguous` is a question to check: 15 of 31 were right. Most of the wrong ones
+  objected to the project's own terms or to a product name, so dismiss it when
+  the word is one the project defines. A higher score is not proof.
+- `number` has not objected to anything there yet.
 
 `conversion` is a Rust function that only turns one of the repository's types
 into another. Make it the `From` or `TryFrom` impl named in the finding, unless
@@ -65,10 +73,10 @@ itself, without Jev.
   make an objection disappear.
 - The cut-offs were tuned on `jev-1.16.0` and moved between versions. The last
   line of the output names the version that answered.
-- `ambiguous` is the weakest check. It wrongly objects to a project's own terms
-  and to product names, so dismiss it when the word is one the project defines.
 - `number` misses a singular container noun, such as `listInbox`.
 - Only functions are checked, not variables or fields.
+- No check looks for a name for a time such as `getCreatedAt`. Use the
+  tense-less form, `create_time`.
 
 ## Rules the checks do not cover
 

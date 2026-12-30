@@ -171,8 +171,6 @@ for name in ("getFooter", "to_footer", "isStored", "has_footer", "dangerousCreat
     assert objections(name, noun=0.9) == [], name
 for name in ("storedFooter", "maybeFooter", "tokenFooter", "issueFooter"):
     assert objections(name, noun=0.9) == ["noun"], name
-assert objections("isProcessed", tense=0.9) == []
-assert objections("readCreatedPrincipal", tense=0.9) == ["tense"]
 assert objections("getFooter", untrue=0.9, ambiguous=0.9) == ["untrue", "ambiguous"]
 EOF
 }
@@ -182,7 +180,7 @@ eval_requests() {
   run_python <<'EOF'
 function = jev.collect_functions("a.ts")[0]
 requests = jev.build_requests(function, jev.list_conventions())
-assert [list(questions) for _, questions in requests] == [["ambiguous"], ["noun", "untrue"], ["tense", "number"]]
+assert [list(questions) for _, questions in requests] == [["ambiguous"], ["noun", "untrue"], ["number"]]
 assert ["conventions" in state for state, _ in requests] == [False, True, False]
 assert {row["verbs"] for row in jev.list_conventions()} >= {"get", "build", "parse, serialize"}
 assert all(state["function"]["name"] == "getName" and state["function"]["language"] == "TypeScript" for state, _ in requests)
