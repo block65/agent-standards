@@ -10,6 +10,14 @@ import { listMessages, registerMidTurnMessages } from "./handover-messages.ts";
 import { formatRecap } from "./handover-recap.ts";
 import { formatRecentTurns } from "./handover-recent.ts";
 import {
+	confirmClear,
+	formatNextStep,
+	formatScan,
+	logScanFailure,
+	scanForSecrets,
+	type SecretScan,
+} from "./handover-scan.ts";
+import {
 	carryOriginalTask,
 	dropSections,
 	EARLIER_SESSION,
@@ -21,7 +29,8 @@ import { formatShortTranscript } from "./handover-transcript.ts";
 import { HANDOVER_OPENING } from "./injected.ts";
 
 // `/handover [--keep] [focus]` has the live session write a handover file, then replaces the
-// conversation with one message holding it. `--keep` writes the file and clears nothing. With the
+// conversation with one message holding it. `--keep` writes the file and clears nothing. A possible
+// secret in the file is shown, and the user decides before anything is cleared. With the
 // prompt cache cold, a long conversation is sent shortened. `--full` sends all of it regardless
 
 // Outside the project, since a handover quotes the user and most repos would let Git commit it
@@ -40,7 +49,7 @@ const MAX_REPLY_TOKENS = 32_000;
 
 const ASK = `Write a handover for a new session that takes over this work with none of this conversation. Answer with the handover alone, as markdown: no preface, no closing remark, no tool calls.
 
-Write it for a reader who has only this file. Be complete over brief: a detail left out is lost. Give full absolute paths, exact identifiers, exact commands and exact numbers. Quote the user's own words for every instruction, limit and decision of theirs. Name where a password, token or key is kept, never its value. Use these sections, leaving out any that is empty:
+Write it for a reader who has only this file. Be complete over brief: a detail left out is lost. Give full absolute paths, exact identifiers, exact commands and exact numbers. Quote the user's own words for every instruction, limit and decision of theirs. Leave out the value of every password, token, key and anything else sensitive, inside a quote too, and name where it is kept instead. If one is kept nowhere durable, still leave it out, and say under Open with the user what it is and where it is now, so that they can store it. Use these sections, leaving out any that is empty:
 
 # Handover: <what this session is for>, <date>
 ## ${ORIGINAL_TASK}
@@ -227,7 +236,7 @@ async function saveHandover(
 
 	await $.fs.write(path, `${text}\n`);
 
-	return { path, text };
+	return path;
 }
 
 type HandoverRequest = Brief & {
@@ -313,7 +322,7 @@ async function writeHandover($: EngineInterface, params: WriteHandoverParams) {
 	}
 
 	const source = formatSource(isShortened, reply.usage);
-	const saved = await saveHandover($, home, {
+	const path = await saveHandover($, home, {
 		focus: params.focus,
 		answer: reply.text,
 		source,
@@ -321,7 +330,14 @@ async function writeHandover($: EngineInterface, params: WriteHandoverParams) {
 		recent,
 	});
 
-	return { ...saved, source, isWhole: reply.text.trimEnd().endsWith(END) };
+	const scan = await scanForSecrets($, path);
+
+	return {
+		path,
+		source,
+		scan,
+		isWhole: reply.text.trimEnd().endsWith(END),
+	};
 }
 
 async function replaceConversation(
@@ -352,6 +368,29 @@ async function replaceConversation(
 		// NOTE: the handover is already saved, so the user can still /clear and read the file
 		const reason = err instanceof Error ? err.message : "unknown error";
 		$.ui.log(`Conversation not cleared: ${reason}`);
+	}
+}
+
+async function clearOnceConfirmed(
+	$: EngineInterface,
+	path: string,
+	scan: SecretScan,
+) {
+	try {
+		if (!(await confirmClear($, path, scan))) {
+			$.ui.log(`Conversation not cleared. The handover is in ${path}`);
+
+			return;
+		}
+
+		// Read back, since the user may have edited the file
+		const handover = await $.fs.read(path);
+		await replaceConversation($, path, handover.trimEnd());
+		logScanFailure($, scan);
+	} catch (err) {
+		// NOTE: the handover is already saved, so the user can still /clear and read the file
+		const reason = err instanceof Error ? err.message : "unknown error";
+		$.ui.log(`Conversation not cleared: ${reason}. The handover is in ${path}`);
 	}
 }
 
@@ -391,28 +430,29 @@ export function registerHandover(on: On) {
 			return { text: `${handover.failure}. Nothing cleared.` };
 		}
 
-		const { path, text, source, isWhole } = handover;
+		const { path, isWhole, scan } = handover;
+		const notes = [formatScan(scan), handover.source].filter(Boolean).join(" ");
 
 		if (!isWhole) {
 			return {
-				text: `The handover was cut short. What came back is in ${path}. Nothing cleared. ${source}`,
+				text: `The handover was cut short. What came back is in ${path}. Nothing cleared. ${notes}`,
 				isTextDisplayOnly: true,
 			};
 		}
 
 		if (KEEP.test(e.args)) {
 			return {
-				text: `Handover written to ${path}. Nothing cleared. ${source}`,
+				text: `Handover written to ${path}. Nothing cleared. ${notes}`,
 				isTextDisplayOnly: true,
 			};
 		}
 
 		// Loading is refused while this hook holds the conversation, so a timer does it once the
 		// command has returned
-		$.clock.after(200, () => replaceConversation($, path, text));
+		$.clock.after(200, () => clearOnceConfirmed($, path, scan));
 
 		return {
-			text: `Handover written to ${path}. Clearing the conversation to it. ${source}`,
+			text: `Handover written to ${path}. ${formatNextStep(scan)} ${notes}`,
 			isTextDisplayOnly: true,
 		};
 	});

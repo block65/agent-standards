@@ -1,0 +1,120 @@
+import type { EngineInterface } from "claude-code";
+
+// gitleaks exits with 1 for a hit by default, and also when the scan itself fails
+const HIT_EXIT_CODE = 3;
+
+// gitleaks closes each hit with this line, which leaves out the value
+const FINGERPRINT = /^Fingerprint: .*:([^:\n]+):(\d+)$/gm;
+
+const SCAN_AGAIN = "Scan again";
+const CLEAR_ANYWAY = "Clear anyway";
+const KEEP_CONVERSATION = "Keep conversation";
+
+export type SecretScan = { secrets: readonly string[]; failure?: string };
+
+function listHits(stdout: string) {
+	const hits = [...stdout.matchAll(FINGERPRINT)].map(
+		([, rule, line]) => `line ${line} (${rule})`,
+	);
+
+	return hits.length > 0 ? hits : ["line and rule not reported"];
+}
+
+async function runGitleaks($: EngineInterface, path: string) {
+	const { exitCode, stdout } = await $.process.run([
+		"gitleaks",
+		"dir",
+		path,
+		"--redact=100",
+		"--no-banner",
+		"--no-color",
+		"--verbose",
+		`--exit-code=${HIT_EXIT_CODE}`,
+	]);
+
+	if (exitCode === HIT_EXIT_CODE) {
+		return { secrets: listHits(stdout) };
+	}
+
+	return exitCode === 0
+		? { secrets: [] }
+		: { secrets: [], failure: `gitleaks exited with ${exitCode}` };
+}
+
+export async function scanForSecrets($: EngineInterface, path: string) {
+	try {
+		return await runGitleaks($, path);
+	} catch (err) {
+		// NOTE: the plugin is shared, and gitleaks is not installed everywhere
+		const reason = err instanceof Error ? err.message : "unknown error";
+		$.ui.log(`gitleaks did not run: ${reason}`, { to: "debug" });
+
+		return {
+			secrets: [],
+			failure: "gitleaks is missing or did not finish",
+		} satisfies SecretScan;
+	}
+}
+
+// Clearing wipes what the command said, so this follows it
+export function logScanFailure($: EngineInterface, scan: SecretScan) {
+	if (scan.failure !== undefined) {
+		$.ui.log(formatScan(scan));
+	}
+}
+
+export function formatNextStep({ secrets }: SecretScan) {
+	return secrets.length > 0
+		? "Nothing cleared yet."
+		: "Clearing the conversation to it.";
+}
+
+export function formatScan({ secrets, failure }: SecretScan) {
+	return [
+		secrets.length > 0 && `Possible secrets: ${secrets.join(", ")}.`,
+		failure !== undefined && `Not checked for secrets: ${failure}.`,
+	]
+		.filter((line) => line !== false)
+		.join(" ");
+}
+
+async function askToClear($: EngineInterface, path: string, scan: SecretScan) {
+	try {
+		return await $.ui.ask(
+			`${formatScan(scan)} If one is real, edit ${path} first. Clear the conversation to this handover?`,
+			[SCAN_AGAIN, CLEAR_ANYWAY, KEEP_CONVERSATION],
+		);
+	} catch (err) {
+		// NOTE: a dismissed question rejects, and is no consent to clear
+		const reason = err instanceof Error ? err.message : "unknown error";
+		$.ui.log(`No answer on the possible secrets: ${reason}`, { to: "debug" });
+
+		return KEEP_CONVERSATION;
+	}
+}
+
+// Lets the user fix the file or accept a false positive
+export async function confirmClear(
+	$: EngineInterface,
+	path: string,
+	scan: SecretScan,
+): Promise<boolean> {
+	if (scan.secrets.length === 0) {
+		return true;
+	}
+
+	const answer = await askToClear($, path, scan);
+
+	if (answer !== SCAN_AGAIN) {
+		return answer === CLEAR_ANYWAY;
+	}
+
+	const next = await scanForSecrets($, path);
+
+	// A failed scan proves nothing, and leaves the known secrets standing
+	return confirmClear(
+		$,
+		path,
+		next.failure ? { ...next, secrets: scan.secrets } : next,
+	);
+}

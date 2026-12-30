@@ -56,6 +56,12 @@ function core(on: On, reply: ModelForkResult, shortReply = reply) {
 		session,
 		prompts: new Array<string>(),
 		files: new Map<string, unknown>(),
+		scan: (argv: readonly string[]) => ({
+			exitCode: 0,
+			stdout: `${argv.length}`,
+		}),
+		answers: new Array<string>(),
+		questions: new Array<string>(),
 		previous: "# Handover: earlier\n" as string | undefined,
 		logs: new Array<string>(),
 		loads: new Array<readonly SessionMessage[] | undefined>(),
@@ -63,7 +69,32 @@ function core(on: On, reply: ModelForkResult, shortReply = reply) {
 	};
 	mock.env(on, { HOME: "/home/someone" });
 	mock.store(on, { [`handover:${session}`]: PREVIOUS_PATH });
+	on("process.run", (_, e) => ({
+		value: {
+			...world.scan(e.argv),
+			stderr: "",
+			isStdoutTruncated: false,
+			isStderrTruncated: false,
+		},
+	}));
+	on("tool.call", { tool: "AskUserQuestion" }, (_, { questions }) => {
+		const [{ question } = { question: "" }] = questions;
+		const answer = world.answers[world.questions.length];
+		world.questions.push(question);
+
+		if (answer === undefined) {
+			throw new Error("dismissed");
+		}
+
+		return { result: { questions, answers: { [question]: answer } } };
+	});
 	on("fs.read", (_, e) => {
+		const saved = world.files.get(e.path);
+
+		if (typeof saved === "string") {
+			return { value: saved };
+		}
+
 		const text = world.previous;
 
 		if (e.path !== PREVIOUS_PATH || text === undefined) {
@@ -719,4 +750,128 @@ test("a refused copy of a delivered message is reported", async ($, on) => {
 	await $.session.append(delivery("keep me", "composer"));
 
 	expect(world.logs[0]).toContain("missing from the next handover: refused");
+});
+
+function hit(argv: readonly string[]) {
+	return {
+		exitCode: 3,
+		stdout: `Finding:     REDACTED\nFingerprint: ${argv[2]}:github-pat:3\n`,
+	};
+}
+
+test("a possible secret stops the clearing and is named without its value", async ($, on) => {
+	const world = core(on, answered(`key ${SECRET}\n${END}`));
+	world.scan = hit;
+
+	const result = await $.command.run(handover());
+	await world.clock.advance(200);
+
+	const path = [...world.files.keys()][0];
+	expect(result.text).toContain(
+		`${path}. Nothing cleared yet. Possible secrets: line 3 (github-pat)`,
+	);
+	expect(world.questions[0]).toContain(
+		`Possible secrets: line 3 (github-pat). If one is real, edit ${path} first`,
+	);
+	expect(
+		[result.text, ...world.questions, ...world.logs].join(""),
+	).not.toContain(SECRET);
+	expect(world.files.size).toBe(1);
+	expect(world.loads).toEqual([]);
+	expect(world.logs.at(-1)).toContain("Conversation not cleared. The handover");
+});
+
+test("the user can keep the conversation after a possible secret", async ($, on) => {
+	const world = core(on, answered(`facts\n${END}`));
+	world.scan = hit;
+	world.answers = ["Keep conversation"];
+
+	await $.command.run(handover());
+	await world.clock.advance(200);
+
+	expect(world.questions.length).toBe(1);
+	expect(world.loads).toEqual([]);
+});
+
+test("the user can clear anyway after a false positive", async ($, on) => {
+	const world = core(on, answered(`facts\n${END}`));
+	world.scan = hit;
+	world.answers = ["Clear anyway"];
+
+	await $.command.run(handover());
+	await world.clock.advance(200);
+
+	expect(world.loads[0]?.[0]?.text).toContain("facts");
+});
+
+test("a scan after an edit asks until it is clean, then loads the edited file", async ($, on) => {
+	const world = core(on, answered(`key ${SECRET}\n${END}`));
+	world.scan = (argv) => {
+		if (world.questions.length < 2) {
+			return hit(argv);
+		}
+
+		[...world.files.keys()].forEach((path) => {
+			world.files.set(path, "edited\n");
+		});
+
+		return { exitCode: 0, stdout: "" };
+	};
+	world.answers = ["Scan again", "Scan again"];
+
+	await $.command.run(handover());
+	await world.clock.advance(200);
+
+	expect(world.questions.length).toBe(2);
+	expect(world.loads.length).toBe(1);
+	expect(world.loads[0]?.[0]?.text).toContain(
+		"<handover>\nedited\n</handover>",
+	);
+	expect(world.loads[0]?.[0]?.text).not.toContain(SECRET);
+});
+
+test("--keep names a possible secret and asks nothing", async ($, on) => {
+	const world = core(on, answered(`facts\n${END}`));
+	world.scan = hit;
+
+	const result = await $.command.run(handover("--keep"));
+	await world.clock.advance(200);
+
+	expect(result.text).toContain("(github-pat)");
+	expect(world.questions).toEqual([]);
+});
+
+test("without a working gitleaks the conversation is cleared, with a notice", async ($, on) => {
+	const world = core(on, answered(`facts\n${END}`));
+
+	world.scan = () => {
+		throw new Error("gitleaks not found");
+	};
+	await $.command.run(handover());
+	world.scan = () => ({ exitCode: 1, stdout: "" });
+	await $.command.run(handover());
+	await world.clock.advance(200);
+
+	// A real clearing wipes the screen, so the notices have to come after it
+	expect(world.logs.at(-1)).toContain("gitleaks exited with 1");
+	expect(world.logs.join("\n")).toContain(
+		"Not checked for secrets: gitleaks is missing",
+	);
+	expect(world.loads.length).toBe(2);
+	expect(world.questions).toEqual([]);
+});
+
+test("a failed second scan does not count as clean", async ($, on) => {
+	const world = core(on, answered(`facts\n${END}`));
+	world.scan = (argv) =>
+		world.questions.length === 0 ? hit(argv) : { exitCode: 1, stdout: "" };
+	world.answers = ["Scan again"];
+
+	await $.command.run(handover());
+	await world.clock.advance(200);
+
+	expect(world.questions.length).toBe(2);
+	expect(world.questions[1]).toContain("github-pat");
+	expect(world.questions[1]).toContain("Not checked for secrets");
+	expect(world.loads).toEqual([]);
 });
