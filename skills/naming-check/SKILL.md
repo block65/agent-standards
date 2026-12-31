@@ -1,22 +1,22 @@
 ---
 name: naming-check
 description: "Asks a decision model, Jev by default, which naming rules the functions a change adds or edits break, then rules on what it raises. Covers TypeScript, JavaScript and Rust. Use when the user says 'check my function names', 'naming check', 'jev naming', 'are these names any good', or asks whether a function's name fits its body. Pass file paths as args to check every function in those files instead of a diff."
-allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/skills/naming-check/scripts/check_names.py *), Bash(git symbolic-ref --short refs/remotes/origin/HEAD), Read, Edit
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/skills/naming-check/scripts/naming_check.py *), Bash(git symbolic-ref --short refs/remotes/origin/HEAD), Read, Edit
 ---
 
 Run the bundled script once, always by the path
-`${CLAUDE_PLUGIN_ROOT}/skills/naming-check/scripts/check_names.py` so the shell
+`${CLAUDE_PLUGIN_ROOT}/skills/naming-check/scripts/naming_check.py` so the shell
 expands the variable. If `$CLAUDE_PLUGIN_ROOT` is empty, stop and report back.
 
 ```
-check_names.py                    # working tree and staged, plus untracked files
-check_names.py --range <base>...  # a branch, before its pull request
-check_names.py src/a.ts src/b.rs  # every function in these files
-check_names.py --dry-run          # list the functions it would send, no model call
-check_names.py --conversions      # only the `conversion` check below, no model call
-check_names.py --json             # machine-readable
-check_names.py --limit 500        # allow more functions than the default 300
-check_names.py --model <name>     # ask another model from the table below
+naming_check.py                    # working tree and staged, plus untracked files
+naming_check.py --range <base>...  # a branch, before its pull request
+naming_check.py src/a.ts src/b.rs  # every function in these files
+naming_check.py --dry-run          # list the functions it would send, no model call
+naming_check.py --conversions      # only the `conversion` check below, no model call
+naming_check.py --json             # machine-readable
+naming_check.py --limit 500        # allow more functions than the default 300
+naming_check.py --model <name>     # ask another model from the table below
 ```
 
 `<base>` is what `git symbolic-ref --short refs/remotes/origin/HEAD` prints;
@@ -46,11 +46,11 @@ rule. These are the cut-offs for Jev.
 | check       | objects from | rule                                                                      |
 | :---------- | :----------- | :------------------------------------------------------------------------ |
 | `noun`      | 0.7          | Start with a verb for what the body does, not a noun for its result.      |
-| `untrue`    | 0.75         | The verb means what `house-verbs.md` says it means.                       |
+| `untrue`    | 0.75         | The verb means what `verbs.json` says it means.                           |
 | `ambiguous` | 0.4          | No vague, ambiguous or invented words.                                    |
 | `number`    | 0.5          | A noun's number fits its verb: `listCupboardItems`, never `listCupboard`. |
 
-`noun` never objects to a name that starts with a verb from `house-verbs.md`,
+`noun` never objects to a name that starts with a verb from `verbs.json`,
 another plain verb such as `list` or `delete`, or a predicate such as `is` or
 `has`.
 
@@ -58,8 +58,10 @@ another plain verb such as `list` or `delete`, or a predicate such as `is` or
 
 Every line is `JUDGE`: a candidate, not a finding. Read the function, its
 callers and the rule, then rule on it. An objection says what is wrong; the
-model cannot write text, so the new name is yours to choose. Take it from the body, and
-follow the names printed under the objection, which no check objected to.
+model cannot write text, so the new name is yours to choose. Read `verbs.json`
+beside this file before you choose one: it says what each verb promises. Take the
+name from the body, and follow the names printed under the objection, which no
+check objected to.
 
 A function without an objection has not been cleared: read it and judge its name
 too.
@@ -85,6 +87,9 @@ itself, without the model.
   make an objection disappear.
 - The cut-offs were tuned on `jev-1.16.0` and moved between versions.
   The output names the version that answered.
+- The script sends `verbs.json` to the model with `noun` and `untrue`, so edit it
+  to change what they check against, then check the cut-offs again: changing the
+  wording moves the scores. A verb that is not listed has its plain meaning.
 - `number` misses a singular container noun, such as `listInbox`.
 - Only functions are checked, not variables or fields. In TypeScript and
   JavaScript that leaves out class and object methods, and an arrow function

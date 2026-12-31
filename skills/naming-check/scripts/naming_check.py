@@ -2,14 +2,14 @@
 """Asks a decision model which naming rules the functions a change adds or edits break.
 
 Usage:
-  check_names.py                    # working tree and staged, plus untracked files
-  check_names.py --range <base>...  # a branch
-  check_names.py src/a.ts src/b.rs  # every function in these files
-  check_names.py --dry-run          # list the functions without calling a model
-  check_names.py --conversions      # only Rust functions that should be From impls, no model call
-  check_names.py --json             # machine-readable
-  check_names.py --limit 500        # allow a run over more functions
-  check_names.py --model <name>     # ask another model from MODELS
+  naming_check.py                    # working tree and staged, plus untracked files
+  naming_check.py --range <base>...  # a branch
+  naming_check.py src/a.ts src/b.rs  # every function in these files
+  naming_check.py --dry-run          # list the functions without calling a model
+  naming_check.py --conversions      # only Rust functions that should be From impls, no model call
+  naming_check.py --json             # machine-readable
+  naming_check.py --limit 500        # allow a run over more functions
+  naming_check.py --model <name>     # ask another model from MODELS
 
 NAMING_MODEL sets the model when --model does not. Each model names the environment
 variables it needs in MODELS.
@@ -88,14 +88,14 @@ PREDICATES = {
     "matches",
     "contains",
 }
-VERBS_FILE = Path(__file__).resolve().parent.parent / "house-verbs.md"
-# Plain verbs with no row in house-verbs.md
+VERBS_FILE = Path(__file__).resolve().parent.parent / "verbs.json"
+# Plain verbs with no entry in verbs.json
 PLAIN_VERBS = {"list", "delete", "upload", "is", "assert", "expect", "make", "mock", "handle", "run"}
 
 # The rule each check prints when it objects
 RULES = {
     "noun": "start with a verb for what the body does, not a noun for its result",
-    "untrue": "the verb means what house-verbs.md says it means",
+    "untrue": "the verb means what verbs.json says it means",
     "ambiguous": "no vague, ambiguous or invented words",
     "number": "a noun's number fits its verb: listCupboardItems, never listCupboard",
 }
@@ -198,9 +198,9 @@ class Frame:
 
 
 def list_conventions() -> list[dict[str, str]]:
-    """Lists the rows of the table in house-verbs.md."""
-    rows = re.findall(r"^\| *([a-z][a-z, ]*?) *\| *(.+?) *\|$", VERBS_FILE.read_text(), re.M)
-    return [{"verbs": verbs, "convention": convention} for verbs, convention in rows if verbs != "verb"]
+    """Lists the entries of verbs.json as the model gets them."""
+    entries = json.loads(VERBS_FILE.read_text())
+    return [{"verbs": ", ".join(entry["verbs"]), "convention": entry["convention"]} for entry in entries]
 
 
 @functools.cache

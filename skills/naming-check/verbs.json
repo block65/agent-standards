@@ -1,0 +1,62 @@
+[
+	{
+		"verbs": ["get"],
+		"convention": "Reserved for a simple read, usually from the database."
+	},
+	{
+		"verbs": ["search"],
+		"convention": "Searches records in the database."
+	},
+	{
+		"verbs": ["update"],
+		"convention": "Updates a record in the database."
+	},
+	{
+		"verbs": ["create"],
+		"convention": "Normally does I/O, such as storing what it makes."
+	},
+	{
+		"verbs": ["fetch"],
+		"convention": "Implies I/O."
+	},
+	{
+		"verbs": ["read"],
+		"convention": "Reads a file."
+	},
+	{
+		"verbs": ["write"],
+		"convention": "Writes to disk or another stream. Not for writing to a database or producing a string."
+	},
+	{
+		"verbs": ["resolve"],
+		"convention": "Needs computation or I/O. Not for a lookup."
+	},
+	{
+		"verbs": ["build"],
+		"convention": "Puts together and returns a value, such as a schema."
+	},
+	{
+		"verbs": ["format"],
+		"convention": "Nearly always returns a string or a number."
+	},
+	{
+		"verbs": ["to"],
+		"convention": "Normally converts to a primitive."
+	},
+	{
+		"verbs": ["parse", "serialize"],
+		"convention": "For custom or unknown shapes."
+	},
+	{
+		"verbs": ["encode", "decode"],
+		"convention": "For bytes, and encodings such as hex and base64."
+	},
+	{
+		"verbs": ["find"],
+		"convention": "Not commonly used as a prefix for internal functions."
+	},
+	{
+		"verbs": ["insert"],
+		"convention": "Not commonly used as a prefix."
+	}
+]
