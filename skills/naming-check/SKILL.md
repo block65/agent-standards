@@ -32,7 +32,8 @@ it. The script sends each changed function's source, and up to six lines from th
 repository that mention its name, to the company in the table, so ask before
 running it on code the user has not cleared to send there. Symlinks, files marked
 `@generated` and files over 500 KB are skipped, and so are Rust trait impls, test
-functions, `new` and `main`, whose names are not up for review.
+functions, `new` and `main`, whose names are not up for review. Helpers in test
+code are checked.
 
 The script only reads. Rename only when the caller asked for fixes; otherwise
 report.
@@ -40,8 +41,8 @@ report.
 ## The checks
 
 The model answers one narrow question per rule, in three requests for each
-function. A check objects when the score reaches its cut-off, and prints its
-rule. These are the cut-offs for Jev.
+function. A check objects when the score reaches its cut-off. These are the
+cut-offs for Jev.
 
 | check       | objects from | rule                                                                      |
 | :---------- | :----------- | :------------------------------------------------------------------------ |
@@ -56,10 +57,10 @@ another plain verb such as `list` or `delete`, or a predicate such as `is` or
 
 ## Act on the output
 
-Each line says that the model predicts a name breaks a rule, with its score and the
-cut-off. A prediction can be wrong, so read the function, its callers and the rule,
-and decide whether you agree. The model does not suggest names. When you agree,
-read these before you choose a new name:
+Each line names the rules in the table above that the model predicts a name breaks,
+each with its score and the cut-off. A prediction can be wrong, so read the
+function, its callers and the rule, and decide whether you agree. The model does
+not suggest names. When you agree, read these before you choose a new name:
 
 - `${CLAUDE_PLUGIN_ROOT}/engineering/naming.md` says how to choose one.
 - `${CLAUDE_PLUGIN_ROOT}/skills/naming-check/verbs.json` says what each verb
@@ -71,7 +72,9 @@ too.
 How far to trust each check with Jev, from reviewing its objections to this
 repository's own code with the scores in view:
 
-- `noun` and `untrue` are likely right: 12 of 13 and 5 of 6 were.
+- `noun` and `untrue` are likely right: 12 of 13 and 5 of 6 were. A Rust method
+  that only returns a field, or works a value out from them, may be named for that
+  value, as in `log.root()`, so dismiss `noun` there.
 - `ambiguous` is a question to check: 15 of 31 were right. Most of the wrong ones
   objected to the project's own terms or to a product name, so dismiss it when
   the word is one the project defines. A higher score is not proof.
