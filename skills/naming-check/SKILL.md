@@ -116,4 +116,5 @@ In Rust, also check whether the function should exist under any name:
 - A lookup on a tree takes the name a DOM library gives the same lookup.
 
 Report one line per name you would change, `path:line — name → newName — reason
-in one clause`, and nothing before the list.
+in one clause`, and nothing before the list. Under it, list the related names that
+have to change with it: types, enum variants, variables, constants, tests and files.
