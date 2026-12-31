@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-# Eval suite for jev_naming.py. Each case writes a source file into a fresh repo
+# Tests for jev_naming.py. Each case writes a source file into a fresh repo
 # and asserts on the functions the script would send, or on what it makes of
 # made-up scores. Nothing reaches Jev.
 # Usage: run-tests.sh
@@ -35,7 +35,7 @@ list_names() {
   "$CHECK" --dry-run "$@" | sed 's/.* — //' | paste -sd' '
 }
 
-eval_rust_owner() {
+test_rust_owner() {
   cat > a.rs <<'EOF'
 impl<T: Into<Vec<u8>>> Cache<T>
 where
@@ -51,7 +51,7 @@ EOF
   [[ $(list_names a.rs) == "Cache::load helper free" ]]
 }
 
-eval_rust_fixed_names() {
+test_rust_fixed_names() {
   cat > a.rs <<'EOF'
 impl<'a> From<&'a str> for Name {
 	fn from(value: &'a str) -> Self { Self }
@@ -69,7 +69,7 @@ EOF
   [[ $(list_names a.rs) == "Name::apply Store::provided" ]]
 }
 
-eval_rust_tests() {
+test_rust_tests() {
   cat > a.rs <<'EOF'
 #[tokio::test(flavor = "multi_thread")]
 #[ignore]
@@ -82,7 +82,7 @@ EOF
 }
 
 # Braces inside each of these would end a function early or late
-eval_rust_literals() {
+test_rust_literals() {
   cat > a.rs <<'EOF'
 fn first<'a>(s: &'a str) -> &'a str {
 	let _ = ('{', '\'', '\u{7b}', b'{', "\"{", r#"}"{"#);
@@ -97,7 +97,7 @@ EOF
   [[ $(list_names) == "second" ]]
 }
 
-eval_rust_conversions() {
+test_rust_conversions() {
   cat > a.rs <<'EOF'
 enum Side { Left, Right }
 enum WireSide { Left, Right }
@@ -129,7 +129,7 @@ EOF
     "impl From<WireSide> for Side|impl From<&Flow> for View|impl TryFrom<Flow> for View" ]]
 }
 
-eval_script_functions() {
+test_script_functions() {
   cat > a.ts <<'EOF'
 export function getName() { return "}"; }
 const toId = (value: string) => value;
@@ -137,7 +137,7 @@ EOF
   [[ $(list_names a.ts) == "getName toId" ]]
 }
 
-eval_paths_from_subdirectory() {
+test_paths_from_subdirectory() {
   mkdir -p crate/src && echo 'fn inner() {}' > crate/src/a.rs
   cd crate || return 1
   [[ $(list_names src/a.rs) == "inner" ]] || return 1
@@ -145,7 +145,7 @@ eval_paths_from_subdirectory() {
 }
 
 # A range is a revision, never an option: `--output` would have git write a file.
-eval_range_is_not_an_option() {
+test_range_is_not_an_option() {
   echo 'function getName() { return 1; }' > a.ts
   git add a.ts && git -c user.name=t -c user.email=t@example.com commit -qm x
   echo 'function getName() { return 2; }' > a.ts
@@ -159,7 +159,7 @@ run_python() {
 $(cat)"
 }
 
-eval_objection_rules() {
+test_objection_rules() {
   run_python <<'EOF'
 def objections(name, **scores):
     return jev.list_objections(name, {check: 0 for check in jev.CHECKS} | scores)
@@ -175,7 +175,7 @@ assert objections("getFooter", untrue=0.9, ambiguous=0.9) == ["untrue", "ambiguo
 EOF
 }
 
-eval_requests() {
+test_requests() {
   echo 'function getName() { return 1; }' > a.ts
   run_python <<'EOF'
 function = jev.collect_functions("a.ts")[0]
@@ -187,7 +187,7 @@ assert all(state["function"]["name"] == "getName" and state["function"]["languag
 EOF
 }
 
-eval_printed_objection() {
+test_printed_objection() {
   printf 'function footer() {}\nfunction getHere() {}\n' > a.ts
   printf 'function getThere() {}\nfunction header() {}\n' > b.ts
   local out
@@ -210,17 +210,17 @@ b.ts:2 — header — JUDGE noun — start with a verb for what the body does, n
 2 of 4 functions raised by jev-test." ]]
 }
 
-run_test "each check objects from its cut-off, and verbs and predicates are exempt" eval_objection_rules
-run_test "three requests go out, conventions only with noun and untrue" eval_requests
-run_test "an objection prints its rule, clean names nearest first, and the model" eval_printed_objection
-run_test "file paths resolve from a subdirectory, and a missing one fails" eval_paths_from_subdirectory
-run_test "--range is not read as a git option" eval_range_is_not_an_option
-run_test "a Rust method carries its type, a nested helper does not" eval_rust_owner
-run_test "Rust trait impls, new and main are left out" eval_rust_fixed_names
-run_test "Rust tests are left out" eval_rust_tests
-run_test "Rust literals and comments do not move a function's end" eval_rust_literals
-run_test "only plain Rust conversions between own types are raised, without a key" eval_rust_conversions
-run_test "TypeScript functions are still listed" eval_script_functions
+run_test "each check objects from its cut-off, and verbs and predicates are exempt" test_objection_rules
+run_test "three requests go out, conventions only with noun and untrue" test_requests
+run_test "an objection prints its rule, clean names nearest first, and the model" test_printed_objection
+run_test "file paths resolve from a subdirectory, and a missing one fails" test_paths_from_subdirectory
+run_test "--range is not read as a git option" test_range_is_not_an_option
+run_test "a Rust method carries its type, a nested helper does not" test_rust_owner
+run_test "Rust trait impls, new and main are left out" test_rust_fixed_names
+run_test "Rust tests are left out" test_rust_tests
+run_test "Rust literals and comments do not move a function's end" test_rust_literals
+run_test "only plain Rust conversions between own types are raised, without a key" test_rust_conversions
+run_test "TypeScript functions are still listed" test_script_functions
 
 echo
 echo "$PASS passed, $FAIL failed"
