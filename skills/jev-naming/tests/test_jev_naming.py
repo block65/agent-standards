@@ -167,10 +167,7 @@ class RustTest(RepoTestCase):
         self.copy_fixture("conversions.rs", "a.rs")
         subprocess.run(["git", "add", "a.rs"], check=True)
         out = self.run_script("--conversions", "a.rs").stdout
-        self.assertEqual(
-            [line.split("`")[1] for line in out.splitlines()],
-            ["impl From<WireSide> for Side", "impl From<&Flow> for View", "impl TryFrom<Flow> for View"],
-        )
+        self.assertEqual(out, (FIXTURES / "conversions_output.txt").read_text())
 
 
 if __name__ == "__main__":
