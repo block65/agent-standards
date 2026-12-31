@@ -92,7 +92,7 @@ VERBS_FILE = Path(__file__).resolve().parent.parent / "verbs.json"
 # Plain verbs with no entry in verbs.json
 PLAIN_VERBS = {"list", "delete", "upload", "is", "assert", "expect", "make", "mock", "handle", "run"}
 
-# The rule each check prints when it objects
+# The rule behind each check
 RULES = {
     "noun": "start with a verb for what the body does, not a noun for its result",
     "untrue": "the verb means what verbs.json says it means",
@@ -1017,16 +1017,16 @@ def main() -> None:
         return
     flagged = [r for r in results if r["findings"]]
     for result in flagged:
-        for kind, reason in result["findings"]:
-            claim = kind
-            # the script finds a conversion itself, without the model
-            if kind in RULES:
-                score, cut = result["scores"][kind], model.cut_offs[kind]
-                claim = (
-                    f"{result['model']} predicts that this name breaks the `{kind}` rule "
-                    f"({score:.2f}, cut-off {cut})"
-                )
-            print(f"{result['path']}:{result['line']} — {format_name(result)} — {claim}: {reason}")
+        # the script finds a conversion itself, without the model
+        claims = [f"{kind}: {reason}" for kind, reason in result["findings"] if kind not in RULES]
+        broken = [
+            f"`{kind}` ({result['scores'][kind]:.2f}, cut-off {model.cut_offs[kind]})"
+            for kind, _ in result["findings"]
+            if kind in RULES
+        ]
+        if broken:
+            claims.append(f"{result['model']} predicts that this name breaks {' and '.join(broken)}")
+        print(f"{result['path']}:{result['line']} — {format_name(result)} — {'; '.join(claims)}")
     by = "" if args.conversions else f" by {', '.join(sorted({r['model'] for r in results}))}"
     print(f"{len(flagged)} of {len(results)} functions raised{by}.", file=sys.stderr)
 

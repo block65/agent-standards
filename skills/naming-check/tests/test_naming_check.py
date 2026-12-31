@@ -118,7 +118,7 @@ class RequestTest(RepoTestCase):
         verbs = {row["verbs"] for row in naming.list_conventions()}
         self.assertLessEqual({"get", "build", "parse, serialize", "find"}, verbs)
 
-    def test_an_objection_prints_what_the_model_predicts(self):
+    def test_one_line_lists_every_rule_a_name_is_predicted_to_break(self):
         self.copy_fixture("footer.ts", "a.ts")
         self.copy_fixture("header.ts", "b.ts")
 
@@ -127,7 +127,8 @@ class RequestTest(RepoTestCase):
             return {
                 "model": "test-model",
                 "answers": {
-                    check: {"noul": 0.9 if check == "noun" and is_noun else 0.1} for check in questions
+                    check: {"noul": {"noun": 0.9, "ambiguous": 0.5}.get(check, 0.1) if is_noun else 0.1}
+                    for check in questions
                 },
             }
 
@@ -142,8 +143,8 @@ class RequestTest(RepoTestCase):
             naming.main()
 
         prediction = (
-            "test-model predicts that this name breaks the `noun` rule (0.90, cut-off 0.7): "
-            "start with a verb for what the body does, not a noun for its result"
+            "test-model predicts that this name breaks "
+            "`noun` (0.90, cut-off 0.7) and `ambiguous` (0.50, cut-off 0.4)"
         )
         self.assertEqual(
             out.getvalue().splitlines(),
