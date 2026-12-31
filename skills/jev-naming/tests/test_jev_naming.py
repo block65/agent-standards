@@ -5,12 +5,16 @@ Usage: test_jev_naming.py
 """
 
 import contextlib
+import http.server
 import io
+import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -29,7 +33,11 @@ class RepoTestCase(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.addCleanup(os.chdir, os.getcwd())
-        os.chdir(folder.name)
+        self.outside = Path(folder.name) / "outside"
+        self.outside.mkdir()
+        repo = Path(folder.name) / "repo"
+        repo.mkdir()
+        os.chdir(repo)
         subprocess.run(["git", "init", "-q"], check=True)
 
     def copy_fixture(self, name, path):
@@ -77,7 +85,7 @@ class ObjectionTest(unittest.TestCase):
 class RequestTest(RepoTestCase):
     def test_conventions_go_only_with_noun_and_untrue(self):
         self.copy_fixture("get_name.ts", "a.ts")
-        [function] = jev.collect_functions("a.ts")
+        [function] = jev.list_target_functions({"a.ts": None}, None)
         requests = jev.build_requests(function, jev.list_conventions())
 
         self.assertEqual([list(questions) for _, questions in requests], [["ambiguous"], ["noun", "untrue"], ["number"]])
@@ -132,14 +140,199 @@ class TargetTest(RepoTestCase):
         self.copy_fixture("get_name.ts", "a.ts")
         self.commit_all()
         self.copy_fixture("get_name_changed.ts", "a.ts")
-        self.run_script("--dry-run", "--range=--output=written.txt")
+        result = self.run_script("--dry-run", "--range=--output=written.txt")
         self.assertFalse(Path("written.txt").exists())
+        self.assertIn("git failed", result.stderr)
+
+    def test_an_added_line_that_looks_like_a_diff_header_names_no_file(self):
+        self.copy_fixture("late_function.ts", self.outside / "a.ts")
+        self.copy_fixture("two_functions.ts", "a.ts")
+        self.commit_all()
+        self.copy_fixture("fake_diff_header.ts", "a.ts")
+        self.assertEqual(self.list_names(), ["second"])
+
+    def test_a_symlink_is_not_followed(self):
+        self.copy_fixture("get_name.ts", self.outside / "a.ts")
+        Path("link.ts").symlink_to(self.outside / "a.ts")
+        Path("folder").symlink_to(self.outside)
+        self.assertEqual(self.list_names(), [])
+        self.assertIn("outside this repository", self.run_script("--dry-run", "link.ts").stderr)
+        self.assertIn("outside this repository", self.run_script("--dry-run", "folder/a.ts").stderr)
+
+    def test_a_named_file_must_be_source(self):
+        self.copy_fixture("get_name.ts", "notes.txt")
+        self.assertIn("not TypeScript", self.run_script("--dry-run", "notes.txt").stderr)
+
+    def test_an_unknown_range_is_an_error(self):
+        self.copy_fixture("get_name.ts", "a.ts")
+        self.commit_all()
+        result = self.run_script("--dry-run", "--range", "missing...")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing", result.stderr)
+
+    def test_a_range_is_read_from_its_end_commit(self):
+        self.copy_fixture("two_functions.ts", "a.ts")
+        self.commit_all()
+        self.copy_fixture("two_functions_second_edited.ts", "a.ts")
+        self.commit_all()
+        self.copy_fixture("two_functions_moved_down.ts", "a.ts")
+        for diff_range in ("HEAD~1...", "HEAD~1..HEAD", "HEAD^!"):
+            with self.subTest(diff_range):
+                self.assertEqual(self.list_names("--range", diff_range), ["second"])
+        self.commit_all()
+        self.assertEqual(self.list_names("--range", "HEAD~2..HEAD~1"), ["second"])
+
+    def test_a_deleted_line_counts_as_a_change_to_the_function_that_held_it(self):
+        self.copy_fixture("two_functions.ts", "a.ts")
+        self.commit_all()
+        self.copy_fixture("two_functions_line_deleted.ts", "a.ts")
+        self.assertEqual(self.list_names(), ["second"])
+        self.copy_fixture("two_functions_second_deleted.ts", "a.ts")
+        self.assertEqual(self.list_names(), [])
+
+    def test_changes_are_found_under_any_file_name_and_diff_setting(self):
+        paths = ["café.ts", "with space.ts", 'quo"te.ts', "plain.ts"]
+        for path in paths[:3]:
+            self.copy_fixture("get_name.ts", path)
+        self.assertEqual(len(self.list_names()), 3)
+
+        self.copy_fixture("get_name.ts", "plain.ts")
+        self.commit_all()
+        for path in paths:
+            self.copy_fixture("get_name_changed.ts", path)
+        for setting in ("diff.noprefix", "diff.mnemonicPrefix"):
+            with self.subTest(setting):
+                subprocess.run(["git", "config", setting, "true"], check=True)
+                self.assertEqual(len(self.list_names()), 4)
+                subprocess.run(["git", "config", "--unset", setting], check=True)
+
+    def test_a_staged_file_is_listed_before_the_first_commit(self):
+        self.copy_fixture("get_name.ts", "a.ts")
+        subprocess.run(["git", "add", "a.ts"], check=True)
+        self.assertEqual(self.list_names(), ["getName"])
+
+    def test_a_file_that_is_not_utf_8_does_not_stop_the_run(self):
+        self.copy_fixture("latin_1.ts", "a.ts")
+        self.copy_fixture("get_name.ts", "b.ts")
+        self.assertEqual(self.list_names(), ["getAccent", "getName"])
+
+    def test_a_large_file_is_skipped_and_reported(self):
+        self.copy_fixture("get_name.ts", "a.ts")
+        os.truncate("a.ts", jev.MAX_FILE_BYTES + 1)
+        result = self.run_script("--dry-run")
+        self.assertEqual(result.stdout, "")
+        self.assertIn("skipped a.ts", result.stderr)
+
+    def test_more_functions_than_the_limit_are_not_sent(self):
+        self.copy_fixture("two_functions.ts", "a.ts")
+        self.assertIn("2 functions is over the limit of 1", self.run_script("--limit", "1").stderr)
+
+    def test_json_output_is_json_when_nothing_changed(self):
+        self.assertEqual(json.loads(self.run_script("--json").stdout), [])
+
+    def test_callers_in_untracked_files_are_found(self):
+        self.copy_fixture("get_name.ts", "a.ts")
+        self.copy_fixture("get_name_caller.ts", "b.ts")
+        [function] = jev.list_target_functions({"a.ts": None}, None)
+        self.assertEqual(jev.collect_calls(function), ["export const label = getName();"])
+
+    def test_callers_are_read_from_the_end_commit_of_a_range(self):
+        self.copy_fixture("get_name.ts", "a.ts")
+        self.copy_fixture("get_name_caller.ts", "b.ts")
+        self.commit_all()
+        Path("b.ts").unlink()
+        commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+        [function] = jev.list_target_functions({"a.ts": None}, commit)
+        self.assertEqual(jev.collect_calls(function), ["export const label = getName();"])
+
+
+class JevTest(unittest.TestCase):
+    """Runs a server in place of Jev, so the real HTTP client is under test."""
+
+    def start_server(self, handle):
+        seen = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                seen.append(self.headers["Authorization"])
+                self.rfile.read(int(self.headers["Content-Length"]))
+                handle(self, len(seen))
+
+            def do_GET(self):
+                seen.append(self.headers["Authorization"])
+                self.send_error(404)
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_port}/", seen
+
+    def ask(self, url):
+        with (
+            mock.patch.object(jev, "API", url),
+            mock.patch.object(time, "sleep"),
+            mock.patch.dict(os.environ, TYPESAFE_API_KEY="unused"),
+        ):
+            return jev.ask_jev({}, {})
+
+    @staticmethod
+    def send_body(request, body):
+        request.send_response(200)
+        request.end_headers()
+        request.wfile.write(body)
+
+    def test_a_redirect_does_not_carry_the_key_to_another_server(self):
+        other, seen_by_other = self.start_server(lambda request, _: request.send_error(404))
+
+        def redirect(request, _):
+            request.send_response(302)
+            request.send_header("Location", other)
+            request.end_headers()
+
+        url, _ = self.start_server(redirect)
+        with self.assertRaisesRegex(SystemExit, "302"):
+            self.ask(url)
+        self.assertEqual(seen_by_other, [])
+
+    def test_a_dropped_connection_and_a_reply_that_is_not_json_are_retried(self):
+        def handle(request, attempt):
+            if attempt == 2:
+                self.send_body(request, b"unavailable")
+            elif attempt == 3:
+                self.send_body(request, b"{}")
+
+        url, seen = self.start_server(handle)
+        self.assertEqual(self.ask(url), {})
+        self.assertEqual(len(seen), 3)
+
+    def test_a_server_that_never_answers_ends_with_a_message(self):
+        url, seen = self.start_server(lambda *_: None)
+        with self.assertRaisesRegex(SystemExit, "could not get an answer from Jev"):
+            self.ask(url)
+        self.assertEqual(len(seen), 4)
 
 
 class TypeScriptTest(RepoTestCase):
     def test_declarations_and_arrow_functions_are_listed(self):
         self.copy_fixture("declarations.ts", "a.ts")
         self.assertEqual(self.list_names("a.ts"), ["getName", "toId"])
+
+    def test_a_statement_that_starts_with_a_bracket_is_not_part_of_the_function_above(self):
+        self.assertEqual(self.list_spans("bracket_statement.ts"), [("setUp", 1, 3)])
+
+    def test_jsx_does_not_move_a_functions_end(self):
+        self.assertEqual(
+            self.list_spans("components.tsx"),
+            [("ItemList", 1, 3), ("Notice", 5, 7), ("Nested", 9, 17), ("Short", 19, 19), ("toPair", 21, 23), ("isLess", 25, 27), ("last", 29, 31)],
+        )
+
+    def list_spans(self, name):
+        functions = jev.collect_functions(name, (FIXTURES / name).read_text())
+        return [(function["name"], function["line"], function["end_line"]) for function in functions]
 
 
 class RustTest(RepoTestCase):
@@ -155,6 +348,14 @@ class RustTest(RepoTestCase):
         self.copy_fixture("test_functions.rs", "a.rs")
         self.assertEqual(self.list_names("a.rs"), ["kept"])
 
+    def test_tests_with_another_attribute_are_left_out(self):
+        self.copy_fixture("test_attributes.rs", "a.rs")
+        self.assertEqual(self.list_names("a.rs"), ["kept"])
+
+    def test_a_raw_string_ends_at_its_own_marker(self):
+        self.copy_fixture("raw_strings.rs", "a.rs")
+        self.assertEqual(self.list_names("a.rs"), ["first", "second"])
+
     def test_braces_in_literals_and_comments_do_not_move_a_functions_end(self):
         self.copy_fixture("literals.rs", "a.rs")
         self.assertEqual(self.list_names("a.rs"), ["first", "second"])
@@ -165,7 +366,6 @@ class RustTest(RepoTestCase):
 
     def test_only_plain_conversions_between_own_types_are_raised(self):
         self.copy_fixture("conversions.rs", "a.rs")
-        subprocess.run(["git", "add", "a.rs"], check=True)
         out = self.run_script("--conversions", "a.rs").stdout
         self.assertEqual(out, (FIXTURES / "conversions_output.txt").read_text())
 

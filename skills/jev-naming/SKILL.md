@@ -1,7 +1,7 @@
 ---
 name: jev-naming
 description: "Asks Jev, TypeSafe's decision model, which naming rules the functions a change adds or edits break, then rules on what it raises. Covers TypeScript, JavaScript and Rust. Use when the user says 'check my function names', 'naming check', 'jev naming', 'are these names any good', or asks whether a function's name fits its body. Pass file paths as args to check every function in those files instead of a diff."
-allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/skills/jev-naming/scripts/jev_naming.py *), Read, Edit
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/skills/jev-naming/scripts/jev_naming.py *), Bash(git symbolic-ref --short refs/remotes/origin/HEAD), Read, Edit
 ---
 
 Run the bundled script once, always by the path
@@ -15,17 +15,18 @@ jev_naming.py src/a.ts src/b.rs  # every function in these files
 jev_naming.py --dry-run          # list the functions it would send, no Jev call
 jev_naming.py --conversions      # only the `conversion` check below, no Jev call
 jev_naming.py --json             # machine-readable
+jev_naming.py --limit 500        # allow more functions than the default 300
 ```
 
 `<base>` is what `git symbolic-ref --short refs/remotes/origin/HEAD` prints;
 resolve it, never assume it.
 
 The script needs `TYPESAFE_API_KEY`. If it is unset, ask the user for it; never
-search files for it. It sends each changed function's source and a few lines
-that call it to TypeSafe, so ask before running it on code the user has not
-cleared to send there. Files marked `@generated` are skipped, and so are Rust
-trait impls, `#[test]` functions, `new` and `main`, whose names are not up for
-review.
+search files for it. It sends each changed function's source, and up to six lines
+from the repository that mention its name, to TypeSafe, so ask before running it
+on code the user has not cleared to send there. Symlinks, files marked
+`@generated` and files over 500 KB are skipped, and so are Rust trait impls, test
+functions, `new` and `main`, whose names are not up for review.
 
 The script only reads. Rename only when the caller asked for fixes; otherwise
 report.
@@ -42,8 +43,9 @@ A check objects when the score reaches its cut-off, and prints its rule.
 | `ambiguous` | 0.4          | No vague, ambiguous or invented words.                                    |
 | `number`    | 0.5          | A noun's number fits its verb: `listCupboardItems`, never `listCupboard`. |
 
-`noun` never objects to a name that starts with a house verb or a predicate such
-as `is` or `has`.
+`noun` never objects to a name that starts with a verb from `house-verbs.md`,
+another plain verb such as `list` or `delete`, or a predicate such as `is` or
+`has`.
 
 ## Act on the output
 
@@ -77,7 +79,9 @@ itself, without Jev.
 - The cut-offs were tuned on `jev-1.16.0` and moved between versions. The last
   line of the output names the version that answered.
 - `number` misses a singular container noun, such as `listInbox`.
-- Only functions are checked, not variables or fields.
+- Only functions are checked, not variables or fields. In TypeScript and
+  JavaScript that leaves out class and object methods, and an arrow function
+  with type parameters or a function type on its variable.
 - No check looks for a name for a time such as `getCreatedAt`. Use the
   tense-less form, `create_time`.
 

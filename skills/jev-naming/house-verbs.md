@@ -1,8 +1,8 @@
 # House verbs
 
 What each leading verb promises in block65 code. The script sends these rows to
-Jev as `conventions` with the `untrue` question, so edit them to change what Jev
-checks against. A verb that is not listed has no convention beyond its plain
+Jev as `conventions` with the `noun` and `untrue` questions, so edit them to
+change what Jev checks against. `noun` leaves a name that starts with one alone. A verb that is not listed has no convention beyond its plain
 meaning. Changing the wording moves the scores: check the cut-off again after.
 
 ## Allowed

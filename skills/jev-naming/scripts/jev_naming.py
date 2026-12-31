@@ -8,13 +8,16 @@ Usage:
   jev_naming.py --dry-run          # list the functions without calling Jev
   jev_naming.py --conversions      # only Rust functions that should be From impls, no Jev call
   jev_naming.py --json             # machine-readable
+  jev_naming.py --limit 500        # allow a run over more functions
 
 Needs TYPESAFE_API_KEY in the environment.
 """
 
 import argparse
+import ast
 import concurrent.futures
 import functools
+import http.client
 import json
 import os
 import re
@@ -28,6 +31,10 @@ from pathlib import Path
 API = "https://api.typesafe.ai/v1/systemone"
 # The cut-offs hold for this version only: they moved between 1.14 and 1.16
 MODEL = "jev-1.16.0"
+# Guards against sending, or stalling on, a bundle or a whole repository
+MAX_FILE_BYTES = 500_000
+MAX_FUNCTIONS = 300
+MAX_CALL_LENGTH = 300
 SCRIPT_EXTENSIONS = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
 RUST_EXTENSIONS = (".rs",)
 EXTENSIONS = SCRIPT_EXTENSIONS + RUST_EXTENSIONS
@@ -35,11 +42,8 @@ EXTENSIONS = SCRIPT_EXTENSIONS + RUST_EXTENSIONS
 RUST_FIXED_NAMES = {"main", "new"}
 PREDICATES = {"is", "are", "has", "have", "can", "should", "was", "were", "does", "did", "will", "requires", "matches", "contains"}
 VERBS_FILE = Path(__file__).resolve().parent.parent / "house-verbs.md"
-HOUSE_VERBS = {
-    "get", "list", "create", "update", "delete", "fetch", "write", "upload", "build", "format", "parse",
-    "serialize", "encode", "decode", "to", "is", "assert", "expect", "make", "mock", "handle", "resolve", "run",
-    "search", "read",
-}
+# Plain verbs with no row in house-verbs.md
+PLAIN_VERBS = {"list", "delete", "upload", "is", "assert", "expect", "make", "mock", "handle", "run"}
 
 # The score from which each check objects, and the rule it prints
 CHECKS = {
@@ -80,78 +84,223 @@ def list_conventions():
     return [{"verbs": verbs, "convention": convention} for verbs, convention in rows if verbs != "verb"]
 
 
-def run_git(*args):
-    return subprocess.run(["git", *args], capture_output=True, text=True, check=False).stdout
+@functools.cache
+def list_verbs():
+    """Lists the leading words that are verbs, so are never a noun."""
+    return PLAIN_VERBS | {verb for row in list_conventions() for verb in row["verbs"].split(", ")}
+
+
+def run_git(*args, allowed_codes=(0,)):
+    """Returns what git prints, and stops the run when git fails, since empty output
+    would read as nothing to check."""
+    done = subprocess.run(["git", *args], capture_output=True, stdin=subprocess.DEVNULL, check=False)
+    if done.returncode not in allowed_codes:
+        raise SystemExit(f"git failed: {done.stderr.decode(errors='replace').strip()}")
+    # decoded here because text mode turns a lone carriage return into a new line
+    return done.stdout.decode(errors="replace")
+
+
+def find_end_commit(diff_range):
+    """Returns the commit a range ends at, or None when it ends at the working tree."""
+    if not diff_range:
+        return None
+    out = run_git("rev-parse", "--end-of-options", diff_range)
+    commits = [line for line in out.splitlines() if re.fullmatch(r"\^?[0-9a-f]{40,64}", line)]
+    return commits[0] if len(commits) > 1 else None
+
+
+def find_diff_base():
+    """Returns HEAD, or the empty tree in a repository without a commit."""
+    head = run_git("rev-parse", "--verify", "--quiet", "HEAD", allowed_codes=(0, 1)).strip()
+    return head or run_git("hash-object", "-t", "tree", "--stdin").strip()
 
 
 def collect_changed_lines(diff_range):
-    """Maps each changed source file to the line numbers the change adds."""
-    args = ["diff", "-U0", "--no-color", "--no-ext-diff"]
-    args += ["--end-of-options", diff_range] if diff_range else ["HEAD"]
+    """Maps each changed source file to the first and last line of every change in it,
+    or to None for an untracked file, which is new throughout."""
+    diff = run_git(
+        "-c", "core.quotePath=false", "diff", "-U0", "--inter-hunk-context=0", "--no-color", "--no-ext-diff",
+        "--no-textconv", "--no-relative", "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/",
+        "--end-of-options", diff_range or find_diff_base(),
+    )  # fmt: skip
     changed = {}
     path = None
-    for line in run_git(*args).splitlines():
-        if line.startswith("+++ "):
-            path = line[6:] if line.startswith("+++ b/") else None
+    removed = added = 0
+    for line in diff.split("\n"):
+        # inside a hunk, an added `++ b/x` looks like a file header
+        if removed or added:
+            removed -= line.startswith("-")
+            added -= line.startswith("+")
             continue
-        match = re.match(r"@@ -\S+ \+(\d+)(?:,(\d+))? @@", line)
-        if match and path and path.endswith(EXTENSIONS):
-            start, count = int(match[1]), int(match[2] or "1")
-            changed.setdefault(path, set()).update(range(start, start + count))
+        if line.startswith("+++ "):
+            path = parse_diff_path(line[4:])
+            continue
+        match = re.match(r"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line)
+        if not match:
+            continue
+        removed, start, added = int(match[1] or "1"), int(match[2]), int(match[3] or "1")
+        if path and path.endswith(EXTENSIONS):
+            # a deletion lies between two lines, so only a function holding both changed
+            lines = (start, start + added - 1) if added else (start + 1, start)
+            changed.setdefault(path, []).append(lines)
     if not diff_range:
-        for path in run_git("ls-files", "--others", "--exclude-standard").splitlines():
+        for path in run_git("ls-files", "-z", "--others", "--exclude-standard").split("\0"):
             if path.endswith(EXTENSIONS):
                 changed[path] = None
     return changed
 
 
-def blank_out_non_code(text):
-    """Replaces strings, comments and regex literals with spaces, keeping newlines,
-    so brace and keyword scans see only code."""
+def parse_diff_path(header):
+    """Returns the path a `+++` line names, or None for a deleted file."""
+    # git ends a path that holds a space with a tab, and quotes one that holds a control character
+    path = ast.literal_eval(header) if header.startswith('"') else header.removesuffix("\t")
+    return path[2:] if path.startswith("b/") else None
+
+
+def read_source(path, commit):
+    """Returns a file's text, or None for a file to leave alone. A symlink is one,
+    since it can point outside the repository."""
+    if commit:
+        content = run_git("show", "--end-of-options", f"{commit}:{path}").encode()
+    else:
+        file = Path(path)
+        if file.is_symlink() or not file.is_file() or not file.resolve().is_relative_to(Path.cwd()):
+            return None
+        content = file.read_bytes()
+    if len(content) > MAX_FILE_BYTES:
+        print(f"skipped {path}: over {MAX_FILE_BYTES // 1000} KB", file=sys.stderr)
+        return None
+    return content.decode(errors="replace").replace("\r\n", "\n")
+
+
+# A type parameter list, which a .tsx file has to tell from an element: `<T,>` or `<T extends U>`
+JSX_TYPE_PARAMETERS = re.compile(r"<\s*(?:const\s+)?[\w$]+\s*(?:,|extends\s+[\w$({\[\"'])")
+JSX_OPENING = re.compile(r"<\s*(?P<name>[A-Za-z_$][\w$.:-]*)?")
+
+
+def is_jsx_start(text, i, last_significant):
+    """Whether the `<` at `i` opens an element, going by the code before it."""
+    is_expression = last_significant in "(,=:[!&|?{};" or (last_significant == ">" and re.search(r"=>\s*$", text[max(0, i - 200) : i]))
+    if not is_expression and not re.search(r"\b(?:return|default|case|yield|await)\s*$", text[max(0, i - 12) : i]):
+        return False
+    opening = JSX_OPENING.match(text, i)
+    after = text[opening.end() : opening.end() + 1]
+    if not opening["name"]:
+        return after == ">"
+    if JSX_TYPE_PARAMETERS.match(text, i):
+        return False
+    # `<T>(value: T) => T` is a type unless something closes the tag
+    return after != ">" or text.find(f"</{opening['name']}", i) != -1
+
+
+def blank_out_non_code(text, has_jsx=False):
+    """Replaces strings, comments, regex literals and JSX with spaces, keeping newlines
+    and the code inside `{}`, so brace and keyword scans see only code. An element
+    becomes a pair of parentheses, which keeps it one expression."""
     out = list(text)
     i, n = 0, len(text)
-    template_depth = []
+    # what each open `{}`, template literal, tag and element holds, with its brace depth
+    stack = [["code", 0]]
     last_significant = ""
 
     def blank(start, end):
-        for k in range(start, end):
+        for k in range(start, min(end, n)):
             if out[k] != "\n":
                 out[k] = " "
 
     while i < n:
         ch = text[i]
         two = text[i : i + 2]
-        if template_depth and ch == "}" and template_depth[-1] == 0:
-            template_depth.pop()
-            i = scan_template(text, i + 1, blank, template_depth)
+        frame = stack[-1]
+        if frame[0] == "template":
+            if ch == "`":
+                stack.pop()
+                last_significant = "`"
+                i += 1
+            elif two == "${":
+                stack.append(["code", 0])
+                blank(i, i + 1)
+                last_significant = "{"
+                i += 2
+            else:
+                width = 2 if ch == "\\" else 1
+                blank(i, i + width)
+                i += width
             continue
-        if ch == "{" and template_depth:
-            template_depth[-1] += 1
-        elif ch == "}" and template_depth:
-            template_depth[-1] -= 1
-        if two == "//":
-            end = text.find("\n", i)
-            end = n if end == -1 else end
+        if frame[0] == "children":
+            if ch == "{":
+                stack.append(["code", 0])
+                last_significant = "{"
+                i += 1
+            elif two == "</":
+                end = text.find(">", i)
+                end = n if end == -1 else end
+                blank(i, end)
+                if end < n:
+                    out[end] = ")"
+                stack.pop()
+                last_significant = ")"
+                i = end + 1
+            elif ch == "<":
+                out[i] = "("
+                stack.append(["tag", 0])
+                i += 1
+            else:
+                blank(i, i + 1)
+                i += 1
+            continue
+        if two in ("//", "/*"):
+            end = text.find("\n" if two == "//" else "*/", i + 2)
+            end = n if end == -1 else end + (0 if two == "//" else 2)
             blank(i, end)
             i = end
             continue
-        if two == "/*":
-            end = text.find("*/", i + 2)
-            end = n if end == -1 else end + 2
-            blank(i, end)
-            i = end
+        if frame[0] == "tag":
+            if ch in "\"'":
+                end = text.find(ch, i + 1)
+                end = n if end == -1 else end + 1
+                blank(i, end)
+                i = end
+                continue
+            if ch == "{":
+                stack.append(["code", 0])
+                last_significant = "{"
+            elif two == "/>":
+                blank(i, i + 1)
+                out[i + 1] = ")"
+                stack.pop()
+                last_significant = ")"
+                i += 1
+            elif ch == ">" and frame[1] == 0:
+                blank(i, i + 1)
+                stack[-1] = ["children", 0]
+            else:
+                # type arguments, as in `<List<Item> items={items} />`
+                frame[1] += (ch == "<") - (ch == ">")
+                blank(i, i + 1)
+            i += 1
             continue
+        if ch == "}" and frame[1] == 0 and len(stack) > 1:
+            stack.pop()
+            i += 1
+            continue
+        frame[1] += (ch == "{") - (ch == "}")
         if ch in "\"'":
             end = i + 1
             while end < n and text[end] != ch and text[end] != "\n":
                 end += 2 if text[end] == "\\" else 1
-            blank(i + 1, min(end, n))
+            blank(i + 1, end)
             i = end + 1
             last_significant = ch
             continue
         if ch == "`":
-            i = scan_template(text, i + 1, blank, template_depth)
-            last_significant = "`"
+            stack.append(["template", 0])
+            i += 1
+            continue
+        if has_jsx and ch == "<" and is_jsx_start(text, i, last_significant):
+            out[i] = "("
+            stack.append(["tag", 0])
+            i += 1
             continue
         if ch == "/" and (last_significant in "(,=:[!&|?{};+-*%<>~^" or re.search(r"\b(return|typeof|case|in|of)\s*$", text[max(0, i - 8) : i])):
             end, in_class = i + 1, False
@@ -166,7 +315,7 @@ def blank_out_non_code(text):
                 elif text[end] == "/" and not in_class:
                     break
                 end += 1
-            blank(i + 1, min(end, n))
+            blank(i + 1, end)
             i = end + 1
             last_significant = "/"
             continue
@@ -174,25 +323,6 @@ def blank_out_non_code(text):
             last_significant = ch
         i += 1
     return "".join(out)
-
-
-def scan_template(text, i, blank, template_depth):
-    """Blanks a template literal from `i` up to its end or its next `${`."""
-    start = i
-    while i < len(text):
-        if text[i] == "\\":
-            i += 2
-            continue
-        if text[i] == "`":
-            blank(start, i)
-            return i + 1
-        if text[i : i + 2] == "${":
-            blank(start, i)
-            template_depth.append(0)
-            return i + 2
-        i += 1
-    blank(start, i)
-    return i
 
 
 def find_matching(code, start, open_ch, close_ch):
@@ -223,7 +353,7 @@ def find_body_end(code, params_open):
             end = find_matching(code, k, "{", "}")
             rest = code[end + 1 :].lstrip()
             # an object type in the return annotation, so the body is the next block
-            if rest[:1] in ("{", "|", "&", ">", "[") or rest.startswith("=>"):
+            if rest[:1] in ("{", "|", "&", ">") or rest.startswith("=>") or code[end + 1 : end + 2] == "[":
                 k = end + 1
                 continue
             return end
@@ -262,15 +392,14 @@ ASSIGNMENT = re.compile(
 )
 
 
-def collect_functions(path):
-    text = Path(path).read_text()
+def collect_functions(path, text):
     return collect_rust_functions(path, text) if path.endswith(RUST_EXTENSIONS) else collect_script_functions(path, text)
 
 
 def collect_script_functions(path, text):
     """Lists the named functions in a file: declarations, and arrow functions or
     function expressions assigned to a const or let."""
-    code = blank_out_non_code(text)
+    code = blank_out_non_code(text, has_jsx=not path.endswith((".ts", ".mts", ".cts")))
     found = []
     for match in DECLARATION.finditer(code):
         found.append(build_function(path, text, match, find_body_end(code, match.end() - 1)))
@@ -291,9 +420,10 @@ def collect_script_functions(path, text):
 
 
 RUST_NON_CODE = re.compile(
+    # an unclosed string runs to the end, so that no later match scans the file again
     r"""//[^\n]*
-    | \b[bc]?r(?P<hashes>\#*)".*?"(?P=hashes)
-    | "(?:\\.|[^"\\])*"
+    | \b[bc]?r(?P<hashes>\#*)"
+    | "(?:\\.|[^"\\])*"?
     | '(?:\\(?:u\{[^}]*\}|x[0-9a-fA-F]{2}|.)|[^\\'\n])'
     | /\*""",
     re.X | re.S,
@@ -304,7 +434,7 @@ RUST_FUNCTION = re.compile(
 )
 RUST_BLOCK = re.compile(r"^[ \t]*(?:pub(?:\s*\([^)]*\))?\s+)?(?:unsafe\s+)?(?P<kind>impl|trait)\b", re.M)
 RUST_TEST_MODULE = re.compile(r"#\[cfg\(test\)\]\s*(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+\w+\s*(?=\{)")
-RUST_TEST = re.compile(r"#\[(?:\w+::)*test\b[^\]]*\]")
+RUST_TEST = re.compile(r"#\[(?:\w+::)*(?:\w*test|test_case)\b[^\]]*\]")
 
 
 def blank_out_rust_non_code(text):
@@ -321,6 +451,10 @@ def blank_out_rust_non_code(text):
                 end = mark.end()
             if depth:
                 end = len(text)
+        elif match["hashes"] is not None:
+            closing = '"' + match["hashes"]
+            end = text.find(closing, end)
+            end = len(text) if end == -1 else end + len(closing)
         out += [text[i : match.start()], re.sub(r"[^\n]", " ", text[match.start() : end])]
         i = end
     return "".join([*out, text[i:]])
@@ -365,6 +499,18 @@ def collect_rust_blocks(code):
     return blocks
 
 
+def find_rust_attributes(code, start):
+    """Returns the attribute lines directly above the line that starts at `start`."""
+    top = start
+    while top > 0:
+        above = code.rfind("\n", 0, top - 1) + 1
+        line = code[above:top].strip()
+        if line and not line.startswith("#["):
+            break
+        top = above
+    return code[top:start]
+
+
 def collect_rust_functions(path, text):
     """Lists the functions whose names the author chose, so leaves out trait impls,
     tests and the names Rust fixes."""
@@ -383,8 +529,7 @@ def collect_rust_functions(path, text):
         outer_start = max((start for start, _ in enclosing_ends), default=-1)
         enclosing_ends.append((body, end))
         around = [block for block in blocks if block["start"] < match.start() < block["end"] and block["start"] > outer_start]
-        attributes = re.search(r"(?:^[ \t]*#\[[^\n]*\n|^[ \t]*\n)*\Z", code[: match.start()], re.M)
-        if match["name"] in RUST_FIXED_NAMES or (around and around[-1]["is_trait_impl"]) or RUST_TEST.search(attributes[0]):
+        if match["name"] in RUST_FIXED_NAMES or (around and around[-1]["is_trait_impl"]) or RUST_TEST.search(find_rust_attributes(code, match.start())):
             continue
         owner = around[-1]["owner"] if around else None
         is_test_code = "tests" in Path(path).parts or any(start < match.start() < stop for start, stop in test_modules)
@@ -402,9 +547,9 @@ RUST_CONVERSION = re.compile(
 
 
 @functools.cache
-def read_rust_types():
+def read_rust_types(commit):
     """Names of the structs and enums this repository defines."""
-    out = run_git("grep", "-h", "-I", "-o", "-E", r"(struct|enum) +[A-Za-z0-9_]+", "--", "*.rs")
+    out = search_repo(["-h", "-o", "-E", "-e", r"(struct|enum) +[A-Za-z0-9_]+"], commit, RUST_EXTENSIONS)
     return {line.split()[-1] for line in out.splitlines()}
 
 
@@ -420,7 +565,7 @@ def find_conversion_trait(function):
     if not match or re.search(r"\basync\b", code[: match.start()]):
         return None
     source, target, body = match["source"], match["target"], match["body"]
-    if source == target or target.endswith("Error") or not {source, target} <= read_rust_types():
+    if source == target or target.endswith("Error") or not {source, target} <= read_rust_types(function["commit"]):
         return None
     # one expression that maps the value, so nothing is loaded or connected on the way
     is_mapping = re.match(rf"match\s+\*?{match['param']}\s*\{{|(?:\w+::)*{target}\s*\{{", body)
@@ -449,11 +594,16 @@ def build_function(path, text, match, end):
     }
 
 
-def is_generated(path):
+def is_generated(text):
     """A file marked `@generated` near its top is a tool's output, named by its generator."""
-    with open(path, encoding="utf-8", errors="replace") as handle:
-        head = "".join(handle.readline() for _ in range(5))
-    return "@generated" in head
+    return "@generated" in "\n".join(text.split("\n", 5)[:5])
+
+
+def search_repo(options, commit, extensions):
+    """Runs git grep over a commit, or over the working tree with untracked files."""
+    where = [commit] if commit else ["--untracked"]
+    globs = [f"*{ext}" for ext in extensions]
+    return run_git("grep", "-I", "--no-color", "--no-column", "--no-recurse-submodules", *options, *where, "--", *globs, allowed_codes=(0, 1))
 
 
 def collect_calls(function):
@@ -461,14 +611,16 @@ def collect_calls(function):
     name = function["name"]
     is_rust = function["path"].endswith(RUST_EXTENSIONS)
     extensions = RUST_EXTENSIONS if is_rust else SCRIPT_EXTENSIONS
-    out = run_git("grep", "-n", "-w", "-I", "-e", name, "--", *(f"*{ext}" for ext in extensions))
+    out = search_repo(["-z", "-n", "-w", "-F", "-e", name], function["commit"], extensions)
     calls = []
-    for line in out.splitlines():
-        path, _, rest = line.partition(":")
-        number, _, content = rest.partition(":")
+    for line in filter(None, out.split("\n")):
+        path, _, rest = line.partition("\0")
+        path = path.removeprefix(f"{function['commit']}:")
+        number, _, content = rest.partition("\0")
         if path == function["path"] and function["line"] <= int(number or 0) <= function["end_line"]:
             continue
-        content = content.strip()
+        # a minified line can be a whole program
+        content = content.strip()[:MAX_CALL_LENGTH]
         if content.startswith("import ") or re.search(rf"\b(?:function|fn)\s+{re.escape(name)}\b", content):
             continue
         # Rust names are often common words, so only a call counts
@@ -480,20 +632,29 @@ def collect_calls(function):
     return calls
 
 
+class RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    """Fails on a redirect, since following one would hand the API key to its host."""
+
+    def redirect_request(self, *args):
+        return None
+
+
 def ask_jev(state, questions):
     body = json.dumps({"model": MODEL, "state": state, "questions": questions}).encode()
     headers = {"Authorization": f"Bearer {os.environ['TYPESAFE_API_KEY']}", "Content-Type": "application/json"}
+    opener = urllib.request.build_opener(RefuseRedirects)
     for attempt in range(4):
         request = urllib.request.Request(API, data=body, headers=headers, method="POST")
         try:
-            with urllib.request.urlopen(request, timeout=120) as response:
+            with opener.open(request, timeout=120) as response:
                 return json.load(response)
         except urllib.error.HTTPError as err:
             if err.code < 500 and err.code != 429 or attempt == 3:
-                raise SystemExit(f"Jev returned {err.code}: {err.read().decode()[:300]}")
-        except urllib.error.URLError as err:
+                raise SystemExit(f"Jev returned {err.code} {http.client.responses.get(err.code, '')}".strip())
+        # a timeout, a dropped connection, and a reply that is not JSON
+        except (OSError, http.client.HTTPException, ValueError) as err:
             if attempt == 3:
-                raise SystemExit(f"could not reach Jev: {err.reason}")
+                raise SystemExit(f"could not get an answer from Jev: {err!r}")
         time.sleep(2 * (attempt + 1))
     return None
 
@@ -527,7 +688,7 @@ def list_objections(name, scores):
     """Lists the checks that object to a name, given Jev's score for each."""
     unmarked = re.sub(r"^(maybe|dangerous)_?(?=[A-Za-z])", "", name)
     word = re.match(r"_*([a-z]*)", unmarked[:1].lower() + unmarked[1:])[1]
-    starts_with_verb = word in PREDICATES or word in HOUSE_VERBS
+    starts_with_verb = word in PREDICATES or word in list_verbs()
     return [
         check
         for check, (cut, _) in CHECKS.items()
@@ -563,6 +724,35 @@ def format_name(function):
     return f"{owner}::{function['name']}" if owner else function["name"]
 
 
+def resolve_named_files(files, root):
+    """Returns each named file relative to the root, and refuses one the script has no
+    business sending: outside the repository, or not source it can read."""
+    paths = []
+    for name in files:
+        path = Path(name).resolve()
+        if not path.is_file():
+            raise SystemExit(f"no such file: {name}")
+        if not path.is_relative_to(root):
+            raise SystemExit(f"outside this repository: {name}")
+        if not path.name.endswith(EXTENSIONS):
+            raise SystemExit(f"not TypeScript, JavaScript or Rust: {name}")
+        paths.append(str(path.relative_to(root)))
+    return paths
+
+
+def list_target_functions(targets, commit):
+    """Lists the functions that the changed lines of each file touch."""
+    functions = []
+    for path, changes in sorted(targets.items()):
+        text = read_source(path, commit)
+        if text is None or is_generated(text):
+            continue
+        for function in collect_functions(path, text):
+            if changes is None or any(function["line"] <= last and first <= function["end_line"] for first, last in changes):
+                functions.append({**function, "commit": commit})
+    return functions
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("files", nargs="*")
@@ -570,31 +760,18 @@ def main():
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--conversions", action="store_true")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--limit", type=int, default=MAX_FUNCTIONS)
     args = parser.parse_args()
+    if args.files and args.diff_range:
+        parser.error("name files or give --range, not both")
 
-    root = run_git("rev-parse", "--show-toplevel").strip()
-    if not root:
-        raise SystemExit("not inside a git repository")
-
-    missing = [f for f in args.files if not Path(f).is_file()]
-    if missing:
-        raise SystemExit(f"no such file: {', '.join(missing)}")
+    root = Path(run_git("rev-parse", "--show-toplevel").removesuffix("\n")).resolve()
     # Paths are relative to where the caller stands, so resolve them before moving
-    named = [os.path.relpath(Path(f).resolve(), root) for f in args.files]
+    named = resolve_named_files(args.files, root)
     os.chdir(root)
 
-    if named:
-        targets = dict.fromkeys(named)
-    else:
-        targets = collect_changed_lines(args.diff_range)
-
-    functions = []
-    for path, lines in sorted(targets.items()):
-        if not Path(path).is_file() or is_generated(path):
-            continue
-        for function in collect_functions(path):
-            if lines is None or any(function["line"] <= n <= function["end_line"] for n in lines):
-                functions.append(function)
+    targets = dict.fromkeys(named) if named else collect_changed_lines(args.diff_range)
+    functions = list_target_functions(targets, find_end_commit(args.diff_range))
 
     if args.dry_run:
         for function in functions:
@@ -602,7 +779,7 @@ def main():
         return
 
     if not functions:
-        print("No changed functions.")
+        print("[]" if args.json else "No changed functions.")
         return
     if args.conversions:
         results = [
@@ -610,6 +787,8 @@ def main():
             for function in functions
         ]
     else:
+        if len(functions) > args.limit:
+            raise SystemExit(f"{len(functions)} functions is over the limit of {args.limit}: name fewer files, or raise it with --limit")
         if not os.environ.get("TYPESAFE_API_KEY"):
             raise SystemExit("TYPESAFE_API_KEY is not set")
         conventions = list_conventions()

@@ -1,0 +1,3 @@
+function getAccent() {
+  return "é";
+}
