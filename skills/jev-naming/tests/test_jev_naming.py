@@ -7,6 +7,7 @@ Usage: test_jev_naming.py
 import contextlib
 import io
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(SCRIPTS))
@@ -30,9 +32,9 @@ class RepoTestCase(unittest.TestCase):
         os.chdir(folder.name)
         subprocess.run(["git", "init", "-q"], check=True)
 
-    def write_file(self, path, text):
+    def copy_fixture(self, name, path):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-        Path(path).write_text(text)
+        shutil.copyfile(FIXTURES / name, path)
 
     def commit_all(self):
         subprocess.run(["git", "add", "."], check=True)
@@ -74,7 +76,7 @@ class ObjectionTest(unittest.TestCase):
 
 class RequestTest(RepoTestCase):
     def test_conventions_go_only_with_noun_and_untrue(self):
-        self.write_file("a.ts", "function getName() { return 1; }\n")
+        self.copy_fixture("get_name.ts", "a.ts")
         [function] = jev.collect_functions("a.ts")
         requests = jev.build_requests(function, jev.list_conventions())
 
@@ -89,8 +91,8 @@ class RequestTest(RepoTestCase):
         self.assertLessEqual({"get", "build", "parse, serialize", "find"}, verbs)
 
     def test_an_objection_prints_its_rule_and_the_nearest_clean_names(self):
-        self.write_file("a.ts", "function footer() {}\nfunction getHere() {}\n")
-        self.write_file("b.ts", "function getThere() {}\nfunction header() {}\n")
+        self.copy_fixture("footer.ts", "a.ts")
+        self.copy_fixture("header.ts", "b.ts")
 
         def answer(state, questions):
             is_noun = state["function"]["name"] in ("footer", "header")
@@ -121,123 +123,48 @@ class RequestTest(RepoTestCase):
 
 class TargetTest(RepoTestCase):
     def test_paths_resolve_from_a_subdirectory(self):
-        self.write_file("crate/src/a.rs", "fn inner() {}\n")
+        self.copy_fixture("inner.rs", "crate/src/a.rs")
         os.chdir("crate")
         self.assertEqual(self.list_names("src/a.rs"), ["inner"])
         self.assertNotEqual(self.run_script("--dry-run", "src/missing.rs").returncode, 0)
 
     def test_a_range_is_not_read_as_a_git_option(self):
-        self.write_file("a.ts", "function getName() { return 1; }\n")
+        self.copy_fixture("get_name.ts", "a.ts")
         self.commit_all()
-        self.write_file("a.ts", "function getName() { return 2; }\n")
+        self.copy_fixture("get_name_changed.ts", "a.ts")
         self.run_script("--dry-run", "--range=--output=written.txt")
         self.assertFalse(Path("written.txt").exists())
 
 
 class TypeScriptTest(RepoTestCase):
     def test_declarations_and_arrow_functions_are_listed(self):
-        self.write_file("a.ts", 'export function getName() { return "}"; }\nconst toId = (value: string) => value;\n')
+        self.copy_fixture("declarations.ts", "a.ts")
         self.assertEqual(self.list_names("a.ts"), ["getName", "toId"])
 
 
 class RustTest(RepoTestCase):
     def test_a_method_carries_its_type_and_a_nested_helper_does_not(self):
-        self.write_file(
-            "a.rs",
-            """\
-impl<T: Into<Vec<u8>>> Cache<T>
-where
-	T: Clone,
-{
-	pub(crate) async fn load(&self) -> [u8; 4] {
-		fn helper() {}
-		todo!()
-	}
-}
-fn free() {}
-""",
-        )
+        self.copy_fixture("methods.rs", "a.rs")
         self.assertEqual(self.list_names("a.rs"), ["Cache::load", "helper", "free"])
 
     def test_trait_impls_new_and_main_are_left_out(self):
-        self.write_file(
-            "a.rs",
-            """\
-impl<'a> From<&'a str> for Name {
-	fn from(value: &'a str) -> Self { Self }
-}
-impl Name {
-	pub fn new() -> Self { Self }
-	fn apply(f: impl for<'a> Fn(&'a str)) {}
-}
-trait Store {
-	fn declared(&self);
-	fn provided(&self) {}
-}
-fn main() {}
-""",
-        )
+        self.copy_fixture("trait_impls.rs", "a.rs")
         self.assertEqual(self.list_names("a.rs"), ["Name::apply", "Store::provided"])
 
     def test_tests_are_left_out(self):
-        self.write_file(
-            "a.rs",
-            """\
-#[tokio::test(flavor = "multi_thread")]
-#[ignore]
-async fn a_request_times_out() {}
-
-#[inline]
-fn kept() {}
-""",
-        )
+        self.copy_fixture("test_functions.rs", "a.rs")
         self.assertEqual(self.list_names("a.rs"), ["kept"])
 
     def test_braces_in_literals_and_comments_do_not_move_a_functions_end(self):
-        source = r"""fn first<'a>(s: &'a str) -> &'a str {
-	let _ = ('{', '\'', '\u{7b}', b'{', "\"{", r#"}"{"#);
-	/* { /* { */ fn fake() {} */
-	s // {
-}
-fn second() {}
-"""
-        self.write_file("a.rs", source)
+        self.copy_fixture("literals.rs", "a.rs")
         self.assertEqual(self.list_names("a.rs"), ["first", "second"])
 
         self.commit_all()
-        self.write_file("a.rs", source.replace("fn second() {}", "fn second() { let _ = 1; }"))
+        self.copy_fixture("literals_changed.rs", "a.rs")
         self.assertEqual(self.list_names(), ["second"])
 
     def test_only_plain_conversions_between_own_types_are_raised(self):
-        self.write_file(
-            "a.rs",
-            """\
-enum Side { Left, Right }
-enum WireSide { Left, Right }
-struct Flow { id: u32 }
-struct View { id: u32 }
-struct FlowError { id: u32 }
-const fn side(wire: WireSide) -> Side {
-	match wire { WireSide::Left => Side::Left, WireSide::Right => Side::Right }
-}
-fn view(flow: &Flow) -> View { View { id: flow.id } }
-fn checked(flow: Flow) -> Result<View, FlowError> {
-	match flow { Flow { id: 0 } => Err(FlowError { id: 0 }), Flow { id } => Ok(View { id }) }
-}
-fn from_text(text: &str) -> View { View { id: 1 } }
-fn failed(flow: Flow) -> FlowError { FlowError { id: flow.id } }
-fn load(flow: &Flow) -> Result<View, FlowError> { let id = read(flow)?; Ok(View { id }) }
-fn paired(side: Side, flow: Flow) -> View { View { id: flow.id } }
-fn only_left(wire: WireSide) -> Side {
-	match wire { WireSide::Left => Side::Left, WireSide::Right => panic!("right") }
-}
-async fn fetch(flow: Flow) -> View { View { id: flow.id } }
-#[cfg(test)]
-mod tests {
-	fn fixture(flow: Flow) -> View { View { id: 1 } }
-}
-""",
-        )
+        self.copy_fixture("conversions.rs", "a.rs")
         subprocess.run(["git", "add", "a.rs"], check=True)
         out = self.run_script("--conversions", "a.rs").stdout
         self.assertEqual(
