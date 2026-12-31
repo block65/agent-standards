@@ -182,7 +182,7 @@ function = jev.collect_functions("a.ts")[0]
 requests = jev.build_requests(function, jev.list_conventions())
 assert [list(questions) for _, questions in requests] == [["ambiguous"], ["noun", "untrue"], ["number"]]
 assert ["conventions" in state for state, _ in requests] == [False, True, False]
-assert {row["verbs"] for row in jev.list_conventions()} >= {"get", "build", "parse, serialize"}
+assert {row["verbs"] for row in jev.list_conventions()} >= {"get", "build", "parse, serialize", "find"}
 assert all(state["function"]["name"] == "getName" and state["function"]["language"] == "TypeScript" for state, _ in requests)
 EOF
 }
