@@ -59,8 +59,11 @@ another plain verb such as `list` or `delete`, or a predicate such as `is` or
 Each line says that the model predicts a name breaks a rule, with its score and the
 cut-off. A prediction can be wrong, so read the function, its callers and the rule,
 and decide whether you agree. The model does not suggest names. When you agree,
-read `verbs.json` beside this file, which says what each verb promises, then choose
-a name for what the body does.
+read these before you choose a new name:
+
+- `${CLAUDE_PLUGIN_ROOT}/engineering/naming.md` says how to choose one.
+- `${CLAUDE_PLUGIN_ROOT}/skills/naming-check/verbs.json` says what each verb
+  promises.
 
 A function without an objection has not been cleared: read it and judge its name
 too.
