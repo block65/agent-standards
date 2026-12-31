@@ -7,15 +7,20 @@ meaning. Changing the wording moves the scores: check the cut-off again after.
 
 ## Allowed
 
-### Reading and writing data
+### Database
 
-| verb   | convention                                                                             |
-| :----- | :------------------------------------------------------------------------------------- |
-| get    | Reserved for a simple read, usually from the database.                                 |
-| fetch  | Implies I/O.                                                                           |
-| update | Updates a record in the database.                                                      |
-| create | Normally does I/O, such as storing what it makes.                                      |
-| write  | Writes to disk or another stream. Not for writing to a database or producing a string. |
+| verb   | convention                                             |
+| :----- | :----------------------------------------------------- |
+| get    | Reserved for a simple read, usually from the database. |
+| update | Updates a record in the database.                      |
+| create | Normally does I/O, such as storing what it makes.      |
+
+### File and network I/O
+
+| verb  | convention                                                                             |
+| :---- | :------------------------------------------------------------------------------------- |
+| fetch | Implies I/O.                                                                           |
+| write | Writes to disk or another stream. Not for writing to a database or producing a string. |
 
 ### Computing
 
