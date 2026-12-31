@@ -29,6 +29,12 @@ own conventions on top.
   agent, should understand a name on the first pass.
 - **Rename from the body again** when a name is rejected, in the same plain
   words: swapping one word, or reaching for a rarer synonym, keeps the fault.
+- **Rename everything that shares the word.** A function's old word usually lives
+  on in types, enum variants, variables, constants, tests, comments, docs and
+  file names. Search for it in every casing (`go_on`, `GoOn`, `go-on`) and rename
+  each use that means the same thing, in the same change. Ask before changing a
+  name that other programs or stored data depend on, such as a serialized field
+  or variant.
 - **Grep before naming** and match the established vocabulary (`create` vs
   `insert`, `log` vs `entry`) and function families: where the existing rules
   are `assert[Condition]`, a new rule is too. Use the codebase's word for a
