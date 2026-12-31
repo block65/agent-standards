@@ -66,8 +66,9 @@ not suggest names. When you agree, read these before you choose a new name:
 - `${CLAUDE_PLUGIN_ROOT}/skills/naming-check/verbs.json` says what each verb
   promises.
 
-A function without an objection has not been cleared: read it and judge its name
-too.
+The goal is a name that says what the function does. Raising no prediction is a side
+effect of that, so never choose a name to lower a score. A function without an
+objection has not been cleared either: read it and judge its name too.
 
 How far to trust each check with Jev, from reviewing its objections to this
 repository's own code with the scores in view:
