@@ -68,7 +68,16 @@ class ObjectionTest(unittest.TestCase):
                 self.assertEqual(self.list_objections("footer", **{check: cut - 0.01}), [])
 
     def test_a_name_that_starts_with_a_verb_is_no_noun(self):
-        names = ["getFooter", "to_footer", "isStored", "has_footer", "dangerousCreateFooter", "maybe_fetch_footer", "_build_footer", "mockFooter"]
+        names = [
+            "getFooter",
+            "to_footer",
+            "isStored",
+            "has_footer",
+            "dangerousCreateFooter",
+            "maybe_fetch_footer",
+            "_build_footer",
+            "mockFooter",
+        ]
         for name in names:
             with self.subTest(name):
                 self.assertEqual(self.list_objections(name, noun=0.9), [])
@@ -79,7 +88,9 @@ class ObjectionTest(unittest.TestCase):
                 self.assertEqual(self.list_objections(name, noun=0.9), ["noun"])
 
     def test_several_checks_can_object_to_one_name(self):
-        self.assertEqual(self.list_objections("getFooter", untrue=0.9, ambiguous=0.9), ["untrue", "ambiguous"])
+        self.assertEqual(
+            self.list_objections("getFooter", untrue=0.9, ambiguous=0.9), ["untrue", "ambiguous"]
+        )
 
 
 class RequestTest(RepoTestCase):
@@ -88,7 +99,9 @@ class RequestTest(RepoTestCase):
         [function] = jev.list_target_functions({"a.ts": None}, None)
         requests = jev.build_requests(function, jev.list_conventions())
 
-        self.assertEqual([list(questions) for _, questions in requests], [["ambiguous"], ["noun", "untrue"], ["number"]])
+        self.assertEqual(
+            [list(questions) for _, questions in requests], [["ambiguous"], ["noun", "untrue"], ["number"]]
+        )
         self.assertEqual(["conventions" in state for state, _ in requests], [False, True, False])
         for state, _ in requests:
             self.assertEqual(state["function"]["name"], "getName")
@@ -104,7 +117,12 @@ class RequestTest(RepoTestCase):
 
         def answer(state, questions):
             is_noun = state["function"]["name"] in ("footer", "header")
-            return {"model": "jev-test", "answers": {check: {"noul": 0.9 if check == "noun" and is_noun else 0.1} for check in questions}}
+            return {
+                "model": "jev-test",
+                "answers": {
+                    check: {"noul": 0.9 if check == "noun" and is_noun else 0.1} for check in questions
+                },
+            }
 
         out, err = io.StringIO(), io.StringIO()
         with (
@@ -234,16 +252,22 @@ class TargetTest(RepoTestCase):
         self.copy_fixture("get_name.ts", "a.ts")
         self.copy_fixture("get_name_caller.ts", "b.ts")
         [function] = jev.list_target_functions({"a.ts": None}, None)
-        self.assertEqual(jev.collect_calls(function), (FIXTURES / "get_name_caller.ts").read_text().splitlines())
+        self.assertEqual(
+            jev.collect_calls(function), (FIXTURES / "get_name_caller.ts").read_text().splitlines()
+        )
 
     def test_callers_are_read_from_the_end_commit_of_a_range(self):
         self.copy_fixture("get_name.ts", "a.ts")
         self.copy_fixture("get_name_caller.ts", "b.ts")
         self.commit_all()
         Path("b.ts").unlink()
-        commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+        commit = subprocess.run(
+            ["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+        ).stdout.strip()
         [function] = jev.list_target_functions({"a.ts": None}, commit)
-        self.assertEqual(jev.collect_calls(function), (FIXTURES / "get_name_caller.ts").read_text().splitlines())
+        self.assertEqual(
+            jev.collect_calls(function), (FIXTURES / "get_name_caller.ts").read_text().splitlines()
+        )
 
 
 class JevTest(unittest.TestCase):
@@ -299,15 +323,15 @@ class JevTest(unittest.TestCase):
         self.assertEqual(seen_by_other, [])
 
     def test_a_dropped_connection_and_a_reply_that_is_not_json_are_retried(self):
+        replies = [None, b"unavailable", b"{}"]
+
         def handle(request, attempt):
-            if attempt == 2:
-                self.send_body(request, b"unavailable")
-            elif attempt == 3:
-                self.send_body(request, b"{}")
+            if reply := replies[attempt - 1]:
+                self.send_body(request, reply)
 
         url, seen = self.start_server(handle)
         self.assertEqual(self.ask(url), {})
-        self.assertEqual(len(seen), 3)
+        self.assertEqual(len(seen), len(replies))
 
     def test_a_server_that_never_answers_ends_with_a_message(self):
         url, seen = self.start_server(lambda *_: None)
@@ -327,7 +351,15 @@ class TypeScriptTest(RepoTestCase):
     def test_jsx_does_not_move_a_functions_end(self):
         self.assertEqual(
             self.list_spans("components.tsx"),
-            [("ItemList", 1, 3), ("Notice", 5, 7), ("Nested", 9, 17), ("Short", 19, 19), ("toPair", 21, 23), ("isLess", 25, 27), ("last", 29, 31)],
+            [
+                ("ItemList", 1, 3),
+                ("Notice", 5, 7),
+                ("Nested", 9, 17),
+                ("Short", 19, 19),
+                ("toPair", 21, 23),
+                ("isLess", 25, 27),
+                ("last", 29, 31),
+            ],
         )
 
     def list_spans(self, name):
