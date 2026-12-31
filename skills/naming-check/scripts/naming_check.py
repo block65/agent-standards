@@ -1018,11 +1018,15 @@ def main() -> None:
     flagged = [r for r in results if r["findings"]]
     for result in flagged:
         for kind, reason in result["findings"]:
-            # the script finds a conversion itself, so it has no score
-            score = f" {result['scores'][kind]:.2f}" if kind in result.get("scores", {}) else ""
-            print(
-                f"{result['path']}:{result['line']} — {format_name(result)} — JUDGE {kind}{score} — {reason}"
-            )
+            claim = kind
+            # the script finds a conversion itself, without the model
+            if kind in RULES:
+                score, cut = result["scores"][kind], model.cut_offs[kind]
+                claim = (
+                    f"{result['model']} predicts that this name breaks the `{kind}` rule "
+                    f"({score:.2f}, cut-off {cut})"
+                )
+            print(f"{result['path']}:{result['line']} — {format_name(result)} — {claim}: {reason}")
     by = "" if args.conversions else f" by {', '.join(sorted({r['model'] for r in results}))}"
     print(f"{len(flagged)} of {len(results)} functions raised{by}.", file=sys.stderr)
 

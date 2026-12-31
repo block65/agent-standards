@@ -1,3 +1,3 @@
-a.rs:6 — side — JUDGE conversion — reads as a plain conversion; consider `impl From<WireSide> for Side`
-a.rs:9 — view — JUDGE conversion — reads as a plain conversion; consider `impl From<&Flow> for View`
-a.rs:10 — checked — JUDGE conversion — reads as a plain conversion; consider `impl TryFrom<Flow> for View`
+a.rs:6 — side — conversion: reads as a plain conversion; consider `impl From<WireSide> for Side`
+a.rs:9 — view — conversion: reads as a plain conversion; consider `impl From<&Flow> for View`
+a.rs:10 — checked — conversion: reads as a plain conversion; consider `impl TryFrom<Flow> for View`

@@ -118,7 +118,7 @@ class RequestTest(RepoTestCase):
         verbs = {row["verbs"] for row in naming.list_conventions()}
         self.assertLessEqual({"get", "build", "parse, serialize", "find"}, verbs)
 
-    def test_an_objection_prints_its_score_and_its_rule(self):
+    def test_an_objection_prints_what_the_model_predicts(self):
         self.copy_fixture("footer.ts", "a.ts")
         self.copy_fixture("header.ts", "b.ts")
 
@@ -141,12 +141,15 @@ class RequestTest(RepoTestCase):
         ):
             naming.main()
 
-        rule = "start with a verb for what the body does, not a noun for its result"
+        prediction = (
+            "test-model predicts that this name breaks the `noun` rule (0.90, cut-off 0.7): "
+            "start with a verb for what the body does, not a noun for its result"
+        )
         self.assertEqual(
             out.getvalue().splitlines(),
             [
-                f"a.ts:1 — footer — JUDGE noun 0.90 — {rule}",
-                f"b.ts:2 — header — JUDGE noun 0.90 — {rule}",
+                f"a.ts:1 — footer — {prediction}",
+                f"b.ts:2 — header — {prediction}",
             ],
         )
         self.assertEqual(err.getvalue(), "2 of 4 functions raised by test-model.\n")
