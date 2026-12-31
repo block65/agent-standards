@@ -52,6 +52,9 @@ callers and the rule, then rule on it. An objection says what is wrong; Jev
 cannot write text, so the new name is yours to choose. Take it from the body, and
 follow the names printed under the objection, which no check objected to.
 
+A function without an objection has not been cleared: read it and judge its name
+too.
+
 How far to trust each check, from reviewing its objections to this repository's
 own code with the scores in view:
 
