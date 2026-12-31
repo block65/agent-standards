@@ -56,12 +56,13 @@ another plain verb such as `list` or `delete`, or a predicate such as `is` or
 
 ## Act on the output
 
-Every line is `JUDGE`: a candidate, not a finding. Read the function, its
+Every line is `JUDGE`: a candidate, not a finding. The number after the check is
+its score, to compare with the cut-off in the table above. Read the function, its
 callers and the rule, then rule on it. An objection says what is wrong; the
 model cannot write text, so the new name is yours to choose. Read `verbs.json`
 beside this file before you choose one: it says what each verb promises. Take the
-name from the body, and follow the names printed under the objection, which no
-check objected to.
+name from the body. The names printed under the objection show the style of the
+same file. No check objected to them, but they can still be bad names.
 
 A function without an objection has not been cleared: read it and judge its name
 too.

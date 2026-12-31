@@ -926,17 +926,16 @@ def judge(function: Function, conventions: list[dict[str, str]], model: Model) -
 
 
 def list_clean_names(result: Result, results: list[Result], cut_offs: dict[str, float]) -> list[str]:
-    """Lists up to three names nothing objected to, as the pattern to follow.
+    """Lists up to three names in the same file that nothing objected to.
 
-    Those in the same file come first, then those scored furthest from any cut-off.
+    Those scored furthest from any cut-off come first.
     """
-    clean = [r for r in results if not r["findings"] and r["name"] != result["name"]]
-    clean.sort(
-        key=lambda r: (
-            r["path"] != result["path"],
-            max(r["scores"][check] - cut for check, cut in cut_offs.items()),
-        )
-    )
+    clean = [
+        r
+        for r in results
+        if r["path"] == result["path"] and not r["findings"] and r["name"] != result["name"]
+    ]
+    clean.sort(key=lambda r: max(r["scores"][check] - cut for check, cut in cut_offs.items()))
     return list(dict.fromkeys(format_name(r) for r in clean))[:3]
 
 
@@ -1037,9 +1036,13 @@ def main() -> None:
     flagged = [r for r in results if r["findings"]]
     for result in flagged:
         for kind, reason in result["findings"]:
-            print(f"{result['path']}:{result['line']} — {format_name(result)} — JUDGE {kind} — {reason}")
+            # the script finds a conversion itself, so it has no score
+            score = f" {result['scores'][kind]:.2f}" if kind in result.get("scores", {}) else ""
+            print(
+                f"{result['path']}:{result['line']} — {format_name(result)} — JUDGE {kind}{score} — {reason}"
+            )
         if result.get("pattern"):
-            print(f"  names no check objected to: {', '.join(result['pattern'])}")
+            print(f"  in the same file, not objected to: {', '.join(result['pattern'])}")
     by = "" if args.conversions else f" by {', '.join(sorted({r['model'] for r in results}))}"
     print(f"{len(flagged)} of {len(results)} functions raised{by}.", file=sys.stderr)
 
