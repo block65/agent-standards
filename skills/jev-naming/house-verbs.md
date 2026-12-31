@@ -12,6 +12,7 @@ meaning. Changing the wording moves the scores: check the cut-off again after.
 | verb   | convention                                             |
 | :----- | :----------------------------------------------------- |
 | get    | Reserved for a simple read, usually from the database. |
+| search | Searches records in the database.                      |
 | update | Updates a record in the database.                      |
 | create | Normally does I/O, such as storing what it makes.      |
 
@@ -20,6 +21,7 @@ meaning. Changing the wording moves the scores: check the cut-off again after.
 | verb  | convention                                                                             |
 | :---- | :------------------------------------------------------------------------------------- |
 | fetch | Implies I/O.                                                                           |
+| read  | Reads a file.                                                                          |
 | write | Writes to disk or another stream. Not for writing to a database or producing a string. |
 
 ### Computing
@@ -48,5 +50,4 @@ meaning. Changing the wording moves the scores: check the cut-off again after.
 | verb   | convention                                   |
 | :----- | :------------------------------------------- |
 | find   | Not used as a prefix for internal functions. |
-| read   | Not a conventional prefix.                   |
 | insert | Not used as a prefix.                        |
