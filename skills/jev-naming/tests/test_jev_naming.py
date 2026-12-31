@@ -234,7 +234,7 @@ class TargetTest(RepoTestCase):
         self.copy_fixture("get_name.ts", "a.ts")
         self.copy_fixture("get_name_caller.ts", "b.ts")
         [function] = jev.list_target_functions({"a.ts": None}, None)
-        self.assertEqual(jev.collect_calls(function), ["export const label = getName();"])
+        self.assertEqual(jev.collect_calls(function), (FIXTURES / "get_name_caller.ts").read_text().splitlines())
 
     def test_callers_are_read_from_the_end_commit_of_a_range(self):
         self.copy_fixture("get_name.ts", "a.ts")
@@ -243,7 +243,7 @@ class TargetTest(RepoTestCase):
         Path("b.ts").unlink()
         commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
         [function] = jev.list_target_functions({"a.ts": None}, commit)
-        self.assertEqual(jev.collect_calls(function), ["export const label = getName();"])
+        self.assertEqual(jev.collect_calls(function), (FIXTURES / "get_name_caller.ts").read_text().splitlines())
 
 
 class JevTest(unittest.TestCase):
