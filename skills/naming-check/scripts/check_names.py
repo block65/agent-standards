@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""Asks Jev which naming rules the functions a change adds or edits break.
+"""Asks a decision model which naming rules the functions a change adds or edits break.
 
 Usage:
-  jev_naming.py                    # working tree and staged, plus untracked files
-  jev_naming.py --range <base>...  # a branch
-  jev_naming.py src/a.ts src/b.rs  # every function in these files
-  jev_naming.py --dry-run          # list the functions without calling Jev
-  jev_naming.py --conversions      # only Rust functions that should be From impls, no Jev call
-  jev_naming.py --json             # machine-readable
-  jev_naming.py --limit 500        # allow a run over more functions
+  check_names.py                    # working tree and staged, plus untracked files
+  check_names.py --range <base>...  # a branch
+  check_names.py src/a.ts src/b.rs  # every function in these files
+  check_names.py --dry-run          # list the functions without calling a model
+  check_names.py --conversions      # only Rust functions that should be From impls, no model call
+  check_names.py --json             # machine-readable
+  check_names.py --limit 500        # allow a run over more functions
+  check_names.py --model <name>     # ask another model from MODELS
 
-Needs TYPESAFE_API_KEY in the environment.
+NAMING_MODEL sets the model when --model does not. Each model names the environment
+variables it needs in MODELS.
 """
 
 import argparse
@@ -27,13 +29,38 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, NotRequired, TypedDict
 
-API = "https://api.typesafe.ai/v1/systemone"
-# The cut-offs hold for this version only: they moved between 1.14 and 1.16
-MODEL = "jev-1.16.0"
+
+@dataclasses.dataclass(frozen=True)
+class Model:
+    """A model that takes System One requests.
+
+    It gets a state, and questions it answers with a probability. `{NAME}` in the URL
+    is filled from the environment.
+    """
+
+    name: str
+    url: str
+    key_variable: str
+    # The score from which each check objects. Tune them for each model and version:
+    # Jev's moved between 1.14 and 1.16
+    cut_offs: dict[str, float]
+
+
+JEV = Model(
+    "jev-1.16.0",
+    "https://api.typesafe.ai/v1/systemone",
+    "TYPESAFE_API_KEY",
+    {"noun": 0.7, "untrue": 0.75, "ambiguous": 0.4, "number": 0.5},
+)
+# To add a model, add it here and to the table in SKILL.md
+MODELS = {model.name: model for model in (JEV,)}
+DEFAULT_MODEL = JEV.name
+
 # Guards against sending, or stalling on, a bundle or a whole repository
 MAX_FILE_BYTES = 500_000
 MAX_FUNCTIONS = 300
@@ -65,12 +92,12 @@ VERBS_FILE = Path(__file__).resolve().parent.parent / "house-verbs.md"
 # Plain verbs with no row in house-verbs.md
 PLAIN_VERBS = {"list", "delete", "upload", "is", "assert", "expect", "make", "mock", "handle", "run"}
 
-# The score from which each check objects, and the rule it prints
-CHECKS = {
-    "noun": (0.7, "start with a verb for what the body does, not a noun for its result"),
-    "untrue": (0.75, "the verb means what house-verbs.md says it means"),
-    "ambiguous": (0.4, "no vague, ambiguous or invented words"),
-    "number": (0.5, "a noun's number fits its verb: listCupboardItems, never listCupboard"),
+# The rule each check prints when it objects
+RULES = {
+    "noun": "start with a verb for what the body does, not a noun for its result",
+    "untrue": "the verb means what house-verbs.md says it means",
+    "ambiguous": "no vague, ambiguous or invented words",
+    "number": "a noun's number fits its verb: listCupboardItems, never listCupboard",
 }
 
 # The cut-offs were tuned on this exact wording and grouping
@@ -796,30 +823,41 @@ class RefuseRedirects(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def ask_jev(state: State, questions: Questions) -> Reply:
-    body = json.dumps({"model": MODEL, "state": state, "questions": questions}).encode()
+def list_missing_variables(model: Model) -> list[str]:
+    """Lists the environment variables a model needs that are not set."""
+    needed = [*re.findall(r"\{(\w+)\}", model.url), model.key_variable]
+    return [name for name in needed if not os.environ.get(name)]
+
+
+def ask_model(model: Model, state: State, questions: Questions) -> Reply:
+    url = re.sub(r"\{(\w+)\}", lambda match: urllib.parse.quote(os.environ[match[1]], safe=""), model.url)
+    body = json.dumps({"model": model.name, "state": state, "questions": questions}).encode()
     headers = {
-        "Authorization": f"Bearer {os.environ['TYPESAFE_API_KEY']}",
+        "Authorization": f"Bearer {os.environ[model.key_variable]}",
         "Content-Type": "application/json",
     }
     opener = urllib.request.build_opener(RefuseRedirects)
     attempt = 0
     while True:
         attempt += 1
-        request = urllib.request.Request(API, data=body, headers=headers, method="POST")
+        request = urllib.request.Request(url, data=body, headers=headers, method="POST")
         try:
             with opener.open(request, timeout=120) as response:
-                reply: Reply = json.load(response)
-                return reply
+                reply = json.load(response)
+                # some hosts wrap the answer in an envelope
+                answer: Reply = reply.get("result", reply)
+                return answer
         except urllib.error.HTTPError as err:
             is_temporary = err.code >= http.HTTPStatus.INTERNAL_SERVER_ERROR
             is_temporary |= err.code == http.HTTPStatus.TOO_MANY_REQUESTS
             if not is_temporary or attempt == MAX_ATTEMPTS:
-                raise SystemExit(f"Jev returned {err.code} {http.client.responses.get(err.code, '')}".strip())
+                raise SystemExit(
+                    f"{model.name} returned {err.code} {http.client.responses.get(err.code, '')}".strip()
+                )
         # a timeout, a dropped connection, and a reply that is not JSON
         except (OSError, http.client.HTTPException, ValueError) as err:
             if attempt == MAX_ATTEMPTS:
-                raise SystemExit(f"could not get an answer from Jev: {err!r}")
+                raise SystemExit(f"could not get an answer from {model.name}: {err!r}")
         time.sleep(2 * attempt)
 
 
@@ -859,42 +897,44 @@ def build_requests(function: Function, conventions: list[dict[str, str]]) -> lis
     ]
 
 
-def list_objections(name: str, scores: dict[str, float]) -> list[str]:
-    """Lists the checks that object to a name, given Jev's score for each."""
+def list_objections(name: str, scores: dict[str, float], cut_offs: dict[str, float]) -> list[str]:
+    """Lists the checks that object to a name, given the model's score for each."""
     unmarked = re.sub(r"^(maybe|dangerous)_?(?=[A-Za-z])", "", name)
     word = re.sub(r"^_*([a-z]*).*", r"\1", unmarked[:1].lower() + unmarked[1:], flags=re.S)
     starts_with_verb = word in PREDICATES or word in list_verbs()
     return [
         check
-        for check, (cut, _) in CHECKS.items()
+        for check, cut in cut_offs.items()
         if scores[check] >= cut and not (check == "noun" and starts_with_verb)
     ]
 
 
-def judge(function: Function, conventions: list[dict[str, str]]) -> Result:
+def judge(function: Function, conventions: list[dict[str, str]], model: Model) -> Result:
     scores: dict[str, float] = {}
-    models = set()
+    answered_by = set()
     for state, questions in build_requests(function, conventions):
-        reply = ask_jev(state, questions)
-        models.add(reply["model"])
+        reply = ask_model(model, state, questions)
+        answered_by.add(reply["model"])
         scores |= {check: reply["answers"][check]["noul"] for check in questions}
-    objections = [(check, CHECKS[check][1]) for check in list_objections(function["name"], scores)]
+    objections = [
+        (check, RULES[check]) for check in list_objections(function["name"], scores, model.cut_offs)
+    ]
     result = build_result(function, build_conversion_findings(function) + objections)
-    result["model"] = ", ".join(sorted(models))
+    result["model"] = ", ".join(sorted(answered_by))
     result["scores"] = scores
     return result
 
 
-def list_clean_names(result: Result, results: list[Result]) -> list[str]:
+def list_clean_names(result: Result, results: list[Result], cut_offs: dict[str, float]) -> list[str]:
     """Lists up to three names nothing objected to, as the pattern to follow.
 
-    Those in the same file come first, then those Jev scored furthest from any cut-off.
+    Those in the same file come first, then those scored furthest from any cut-off.
     """
     clean = [r for r in results if not r["findings"] and r["name"] != result["name"]]
     clean.sort(
         key=lambda r: (
             r["path"] != result["path"],
-            max(r["scores"][check] - cut for check, (cut, _) in CHECKS.items()),
+            max(r["scores"][check] - cut for check, cut in cut_offs.items()),
         )
     )
     return list(dict.fromkeys(format_name(r) for r in clean))[:3]
@@ -949,7 +989,11 @@ def main() -> None:
     parser.add_argument("--conversions", action="store_true")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--limit", type=int, default=MAX_FUNCTIONS)
+    parser.add_argument("--model", default=os.environ.get("NAMING_MODEL") or DEFAULT_MODEL)
     args = parser.parse_args()
+    if args.model not in MODELS:
+        parser.error(f"unknown model {args.model}: choose from {', '.join(MODELS)}")
+    model = MODELS[args.model]
     if args.files and args.diff_range:
         parser.error("name files or give --range, not both")
 
@@ -978,14 +1022,14 @@ def main() -> None:
                 f"{len(functions)} functions is over the limit of {args.limit}: "
                 "name fewer files, or raise it with --limit"
             )
-        if not os.environ.get("TYPESAFE_API_KEY"):
-            raise SystemExit("TYPESAFE_API_KEY is not set")
+        if missing := list_missing_variables(model):
+            raise SystemExit(f"{model.name} needs {' and '.join(missing)}, not set in the environment")
         conventions = list_conventions()
         with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-            results = list(pool.map(lambda function: judge(function, conventions), functions))
+            results = list(pool.map(lambda function: judge(function, conventions, model), functions))
         for result in results:
             if result["findings"]:
-                result["pattern"] = list_clean_names(result, results)
+                result["pattern"] = list_clean_names(result, results, model.cut_offs)
 
     if args.json:
         print(json.dumps(results, indent=1))

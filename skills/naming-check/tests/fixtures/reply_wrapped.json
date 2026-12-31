@@ -1,0 +1,6 @@
+{
+  "result": { "model": "test-model", "answers": { "noun": { "type": "noul", "noul": 0.5 } } },
+  "success": true,
+  "errors": [],
+  "messages": []
+}

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Tests for jev_naming.py. Nothing reaches Jev: scores are made up.
+"""Tests for check_names.py. Nothing reaches a model: scores are made up.
 
-Usage: test_jev_naming.py
+Usage: test_check_names.py
 """
 
 import contextlib
+import dataclasses
 import http.server
 import io
 import json
@@ -23,7 +24,11 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures"
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(SCRIPTS))
-import jev_naming as jev  # noqa: E402
+import check_names as naming  # noqa: E402
+
+JEV = naming.JEV
+# A model on a host that puts the account in the address
+HOSTED = naming.Model("hosted-1", "https://example.com/{HOSTED_ACCOUNT}/run", "HOSTED_KEY", JEV.cut_offs)
 
 
 class RepoTestCase(unittest.TestCase):
@@ -50,7 +55,9 @@ class RepoTestCase(unittest.TestCase):
         subprocess.run(["git", *identity, "commit", "-qm", "x"], check=True)
 
     def run_script(self, *args):
-        return subprocess.run([SCRIPTS / "jev_naming.py", *args], capture_output=True, text=True, check=False)
+        return subprocess.run(
+            [SCRIPTS / "check_names.py", *args], capture_output=True, text=True, check=False
+        )
 
     def list_names(self, *args):
         out = self.run_script("--dry-run", *args).stdout
@@ -59,10 +66,10 @@ class RepoTestCase(unittest.TestCase):
 
 class ObjectionTest(unittest.TestCase):
     def list_objections(self, name, **scores):
-        return jev.list_objections(name, dict.fromkeys(jev.CHECKS, 0) | scores)
+        return naming.list_objections(name, dict.fromkeys(naming.RULES, 0) | scores, JEV.cut_offs)
 
     def test_each_check_objects_from_its_cut_off(self):
-        for check, (cut, _) in jev.CHECKS.items():
+        for check, cut in JEV.cut_offs.items():
             with self.subTest(check):
                 self.assertEqual(self.list_objections("footer", **{check: cut}), [check])
                 self.assertEqual(self.list_objections("footer", **{check: cut - 0.01}), [])
@@ -96,8 +103,8 @@ class ObjectionTest(unittest.TestCase):
 class RequestTest(RepoTestCase):
     def test_conventions_go_only_with_noun_and_untrue(self):
         self.copy_fixture("get_name.ts", "a.ts")
-        [function] = jev.list_target_functions({"a.ts": None}, None)
-        requests = jev.build_requests(function, jev.list_conventions())
+        [function] = naming.list_target_functions({"a.ts": None}, None)
+        requests = naming.build_requests(function, naming.list_conventions())
 
         self.assertEqual(
             [list(questions) for _, questions in requests], [["ambiguous"], ["noun", "untrue"], ["number"]]
@@ -108,17 +115,17 @@ class RequestTest(RepoTestCase):
             self.assertEqual(state["function"]["language"], "TypeScript")
 
     def test_conventions_come_from_every_table(self):
-        verbs = {row["verbs"] for row in jev.list_conventions()}
+        verbs = {row["verbs"] for row in naming.list_conventions()}
         self.assertLessEqual({"get", "build", "parse, serialize", "find"}, verbs)
 
     def test_an_objection_prints_its_rule_and_the_nearest_clean_names(self):
         self.copy_fixture("footer.ts", "a.ts")
         self.copy_fixture("header.ts", "b.ts")
 
-        def answer(state, questions):
+        def answer(_, state, questions):
             is_noun = state["function"]["name"] in ("footer", "header")
             return {
-                "model": "jev-test",
+                "model": "test-model",
                 "answers": {
                     check: {"noul": 0.9 if check == "noun" and is_noun else 0.1} for check in questions
                 },
@@ -126,13 +133,13 @@ class RequestTest(RepoTestCase):
 
         out, err = io.StringIO(), io.StringIO()
         with (
-            mock.patch.object(jev, "ask_jev", answer),
-            mock.patch.object(sys, "argv", ["jev_naming.py", "a.ts", "b.ts"]),
+            mock.patch.object(naming, "ask_model", answer),
+            mock.patch.object(sys, "argv", ["check_names.py", "a.ts", "b.ts"]),
             mock.patch.dict(os.environ, TYPESAFE_API_KEY="unused"),
             contextlib.redirect_stdout(out),
             contextlib.redirect_stderr(err),
         ):
-            jev.main()
+            naming.main()
 
         rule = "start with a verb for what the body does, not a noun for its result"
         self.assertEqual(
@@ -144,7 +151,7 @@ class RequestTest(RepoTestCase):
                 "  names no check objected to: getThere, getHere",
             ],
         )
-        self.assertEqual(err.getvalue(), "2 of 4 functions raised by jev-test.\n")
+        self.assertEqual(err.getvalue(), "2 of 4 functions raised by test-model.\n")
 
 
 class TargetTest(RepoTestCase):
@@ -236,7 +243,7 @@ class TargetTest(RepoTestCase):
 
     def test_a_large_file_is_skipped_and_reported(self):
         self.copy_fixture("get_name.ts", "a.ts")
-        os.truncate("a.ts", jev.MAX_FILE_BYTES + 1)
+        os.truncate("a.ts", naming.MAX_FILE_BYTES + 1)
         result = self.run_script("--dry-run")
         self.assertEqual(result.stdout, "")
         self.assertIn("skipped a.ts", result.stderr)
@@ -245,15 +252,26 @@ class TargetTest(RepoTestCase):
         self.copy_fixture("two_functions.ts", "a.ts")
         self.assertIn("2 functions is over the limit of 1", self.run_script("--limit", "1").stderr)
 
+    def test_a_missing_key_is_named_before_anything_is_sent(self):
+        self.copy_fixture("get_name.ts", "a.ts")
+        with mock.patch.dict(os.environ, NAMING_MODEL="", TYPESAFE_API_KEY=""):
+            self.assertIn("jev-1.16.0 needs TYPESAFE_API_KEY,", self.run_script().stderr)
+
+    def test_the_model_option_overrides_the_environment(self):
+        self.copy_fixture("get_name.ts", "a.ts")
+        with mock.patch.dict(os.environ, NAMING_MODEL="missing", TYPESAFE_API_KEY=""):
+            self.assertIn("unknown model missing: choose from jev-1.16.0", self.run_script().stderr)
+            self.assertIn("jev-1.16.0 needs", self.run_script("--model", "jev-1.16.0").stderr)
+
     def test_json_output_is_json_when_nothing_changed(self):
         self.assertEqual(json.loads(self.run_script("--json").stdout), [])
 
     def test_callers_in_untracked_files_are_found(self):
         self.copy_fixture("get_name.ts", "a.ts")
         self.copy_fixture("get_name_caller.ts", "b.ts")
-        [function] = jev.list_target_functions({"a.ts": None}, None)
+        [function] = naming.list_target_functions({"a.ts": None}, None)
         self.assertEqual(
-            jev.collect_calls(function), (FIXTURES / "get_name_caller.ts").read_text().splitlines()
+            naming.collect_calls(function), (FIXTURES / "get_name_caller.ts").read_text().splitlines()
         )
 
     def test_callers_are_read_from_the_end_commit_of_a_range(self):
@@ -264,26 +282,26 @@ class TargetTest(RepoTestCase):
         commit = subprocess.run(
             ["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True
         ).stdout.strip()
-        [function] = jev.list_target_functions({"a.ts": None}, commit)
+        [function] = naming.list_target_functions({"a.ts": None}, commit)
         self.assertEqual(
-            jev.collect_calls(function), (FIXTURES / "get_name_caller.ts").read_text().splitlines()
+            naming.collect_calls(function), (FIXTURES / "get_name_caller.ts").read_text().splitlines()
         )
 
 
-class JevTest(unittest.TestCase):
-    """Runs a server in place of Jev, so the real HTTP client is under test."""
+class ModelTest(unittest.TestCase):
+    """Runs a server in place of the model, so the real HTTP client is under test."""
 
     def start_server(self, handle):
         seen = []
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
-                seen.append(self.headers["Authorization"])
-                self.rfile.read(int(self.headers["Content-Length"]))
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                seen.append({"path": self.path, "key": self.headers["Authorization"], "model": body["model"]})
                 handle(self, len(seen))
 
             def do_GET(self):
-                seen.append(self.headers["Authorization"])
+                seen.append({"path": self.path, "key": self.headers["Authorization"]})
                 self.send_error(404)
 
             def log_message(self, *args):
@@ -295,13 +313,27 @@ class JevTest(unittest.TestCase):
         self.addCleanup(server.shutdown)
         return f"http://127.0.0.1:{server.server_port}/", seen
 
-    def ask(self, url):
+    def ask(self, url, model=JEV):
         with (
-            mock.patch.object(jev, "API", url),
             mock.patch.object(time, "sleep"),
-            mock.patch.dict(os.environ, TYPESAFE_API_KEY="unused"),
+            mock.patch.dict(
+                os.environ, TYPESAFE_API_KEY="typesafe", HOSTED_KEY="hosted", HOSTED_ACCOUNT="a/b"
+            ),
         ):
-            return jev.ask_jev({}, {})
+            return naming.ask_model(dataclasses.replace(model, url=url), {}, {})
+
+    def test_each_model_gets_its_own_key_name_and_address(self):
+        reply = (FIXTURES / "reply.json").read_bytes()
+        wrapped_reply = (FIXTURES / "reply_wrapped.json").read_bytes()
+        for model, body, key in ((JEV, reply, "typesafe"), (HOSTED, wrapped_reply, "hosted")):
+            with self.subTest(model.name):
+                url, seen = self.start_server(lambda request, _, body=body: self.send_body(request, body))
+                self.assertEqual(self.ask(url + "{HOSTED_ACCOUNT}/run", model), json.loads(reply))
+                self.assertEqual(seen, [{"path": "/a%2Fb/run", "key": f"Bearer {key}", "model": model.name}])
+
+    def test_variables_in_the_address_are_needed_as_well_as_the_key(self):
+        with mock.patch.dict(os.environ, HOSTED_KEY="", HOSTED_ACCOUNT=""):
+            self.assertEqual(naming.list_missing_variables(HOSTED), ["HOSTED_ACCOUNT", "HOSTED_KEY"])
 
     @staticmethod
     def send_body(request, body):
@@ -335,7 +367,7 @@ class JevTest(unittest.TestCase):
 
     def test_a_server_that_never_answers_ends_with_a_message(self):
         url, seen = self.start_server(lambda *_: None)
-        with self.assertRaisesRegex(SystemExit, "could not get an answer from Jev"):
+        with self.assertRaisesRegex(SystemExit, "could not get an answer from jev"):
             self.ask(url)
         self.assertEqual(len(seen), 4)
 
@@ -363,7 +395,7 @@ class TypeScriptTest(RepoTestCase):
         )
 
     def list_spans(self, name):
-        functions = jev.collect_functions(name, (FIXTURES / name).read_text())
+        functions = naming.collect_functions(name, (FIXTURES / name).read_text())
         return [(function["name"], function["line"], function["end_line"]) for function in functions]
 
 

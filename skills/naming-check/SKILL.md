@@ -1,30 +1,36 @@
 ---
-name: jev-naming
-description: "Asks Jev, TypeSafe's decision model, which naming rules the functions a change adds or edits break, then rules on what it raises. Covers TypeScript, JavaScript and Rust. Use when the user says 'check my function names', 'naming check', 'jev naming', 'are these names any good', or asks whether a function's name fits its body. Pass file paths as args to check every function in those files instead of a diff."
-allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/skills/jev-naming/scripts/jev_naming.py *), Bash(git symbolic-ref --short refs/remotes/origin/HEAD), Read, Edit
+name: naming-check
+description: "Asks a decision model, Jev by default, which naming rules the functions a change adds or edits break, then rules on what it raises. Covers TypeScript, JavaScript and Rust. Use when the user says 'check my function names', 'naming check', 'jev naming', 'are these names any good', or asks whether a function's name fits its body. Pass file paths as args to check every function in those files instead of a diff."
+allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/skills/naming-check/scripts/check_names.py *), Bash(git symbolic-ref --short refs/remotes/origin/HEAD), Read, Edit
 ---
 
 Run the bundled script once, always by the path
-`${CLAUDE_PLUGIN_ROOT}/skills/jev-naming/scripts/jev_naming.py` so the shell
+`${CLAUDE_PLUGIN_ROOT}/skills/naming-check/scripts/check_names.py` so the shell
 expands the variable. If `$CLAUDE_PLUGIN_ROOT` is empty, stop and report back.
 
 ```
-jev_naming.py                    # working tree and staged, plus untracked files
-jev_naming.py --range <base>...  # a branch, before its pull request
-jev_naming.py src/a.ts src/b.rs  # every function in these files
-jev_naming.py --dry-run          # list the functions it would send, no Jev call
-jev_naming.py --conversions      # only the `conversion` check below, no Jev call
-jev_naming.py --json             # machine-readable
-jev_naming.py --limit 500        # allow more functions than the default 300
+check_names.py                    # working tree and staged, plus untracked files
+check_names.py --range <base>...  # a branch, before its pull request
+check_names.py src/a.ts src/b.rs  # every function in these files
+check_names.py --dry-run          # list the functions it would send, no model call
+check_names.py --conversions      # only the `conversion` check below, no model call
+check_names.py --json             # machine-readable
+check_names.py --limit 500        # allow more functions than the default 300
+check_names.py --model <name>     # ask another model from the table below
 ```
 
 `<base>` is what `git symbolic-ref --short refs/remotes/origin/HEAD` prints;
 resolve it, never assume it.
 
-The script needs `TYPESAFE_API_KEY`. If it is unset, ask the user for it; never
-search files for it. It sends each changed function's source, and up to six lines
-from the repository that mention its name, to TypeSafe, so ask before running it
-on code the user has not cleared to send there. Symlinks, files marked
+| model                     | sends to | environment variables |
+| :------------------------ | :------- | :-------------------- |
+| `jev-1.16.0`, the default | TypeSafe | `TYPESAFE_API_KEY`    |
+
+Use the default unless the user names another; `NAMING_MODEL` in the environment
+changes it. If a variable is unset, ask the user for it; never search files for
+it. The script sends each changed function's source, and up to six lines from the
+repository that mention its name, to the company in the table, so ask before
+running it on code the user has not cleared to send there. Symlinks, files marked
 `@generated` and files over 500 KB are skipped, and so are Rust trait impls, test
 functions, `new` and `main`, whose names are not up for review.
 
@@ -33,8 +39,9 @@ report.
 
 ## The checks
 
-Jev answers one narrow question per rule, in three requests for each function.
-A check objects when the score reaches its cut-off, and prints its rule.
+The model answers one narrow question per rule, in three requests for each
+function. A check objects when the score reaches its cut-off, and prints its
+rule. These are the cut-offs for Jev.
 
 | check       | objects from | rule                                                                      |
 | :---------- | :----------- | :------------------------------------------------------------------------ |
@@ -50,15 +57,15 @@ another plain verb such as `list` or `delete`, or a predicate such as `is` or
 ## Act on the output
 
 Every line is `JUDGE`: a candidate, not a finding. Read the function, its
-callers and the rule, then rule on it. An objection says what is wrong; Jev
-cannot write text, so the new name is yours to choose. Take it from the body, and
+callers and the rule, then rule on it. An objection says what is wrong; the
+model cannot write text, so the new name is yours to choose. Take it from the body, and
 follow the names printed under the objection, which no check objected to.
 
 A function without an objection has not been cleared: read it and judge its name
 too.
 
-How far to trust each check, from reviewing its objections to this repository's
-own code with the scores in view:
+How far to trust each check with Jev, from reviewing its objections to this
+repository's own code with the scores in view:
 
 - `noun` and `untrue` are likely right: 12 of 13 and 5 of 6 were.
 - `ambiguous` is a question to check: 15 of 31 were right. Most of the wrong ones
@@ -69,15 +76,15 @@ own code with the scores in view:
 `conversion` is a Rust function that only turns one of the repository's types
 into another. Make it the `From` or `TryFrom` impl named in the finding, unless
 it also fills in values its input does not decide. The script finds these
-itself, without Jev.
+itself, without the model.
 
 ## Limits
 
 - Jev scores the same question up to about 0.1 differently between runs, and
   occasionally more, so a name near a cut-off can come and go. Do not rerun to
   make an objection disappear.
-- The cut-offs were tuned on `jev-1.16.0` and moved between versions. The last
-  line of the output names the version that answered.
+- The cut-offs were tuned on `jev-1.16.0` and moved between versions.
+  The output names the version that answered.
 - `number` misses a singular container noun, such as `listInbox`.
 - Only functions are checked, not variables or fields. In TypeScript and
   JavaScript that leaves out class and object methods, and an arrow function
