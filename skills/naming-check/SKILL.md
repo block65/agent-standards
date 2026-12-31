@@ -61,8 +61,7 @@ its score, to compare with the cut-off in the table above. Read the function, it
 callers and the rule, then rule on it. An objection says what is wrong; the
 model cannot write text, so the new name is yours to choose. Read `verbs.json`
 beside this file before you choose one: it says what each verb promises. Take the
-name from the body. The names printed under the objection show the style of the
-same file. No check objected to them, but they can still be bad names.
+name from the body.
 
 A function without an objection has not been cleared: read it and judge its name
 too.

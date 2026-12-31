@@ -118,7 +118,7 @@ class RequestTest(RepoTestCase):
         verbs = {row["verbs"] for row in naming.list_conventions()}
         self.assertLessEqual({"get", "build", "parse, serialize", "find"}, verbs)
 
-    def test_an_objection_prints_its_score_its_rule_and_clean_names_in_the_same_file(self):
+    def test_an_objection_prints_its_score_and_its_rule(self):
         self.copy_fixture("footer.ts", "a.ts")
         self.copy_fixture("header.ts", "b.ts")
 
@@ -146,9 +146,7 @@ class RequestTest(RepoTestCase):
             out.getvalue().splitlines(),
             [
                 f"a.ts:1 — footer — JUDGE noun 0.90 — {rule}",
-                "  in the same file, not objected to: getHere",
                 f"b.ts:2 — header — JUDGE noun 0.90 — {rule}",
-                "  in the same file, not objected to: getThere",
             ],
         )
         self.assertEqual(err.getvalue(), "2 of 4 functions raised by test-model.\n")

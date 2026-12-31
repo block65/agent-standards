@@ -186,7 +186,6 @@ class Result(TypedDict):
     model: NotRequired[str]
     scores: NotRequired[dict[str, float]]
     findings: list[Finding]
-    pattern: NotRequired[list[str]]
 
 
 @dataclasses.dataclass
@@ -925,20 +924,6 @@ def judge(function: Function, conventions: list[dict[str, str]], model: Model) -
     return result
 
 
-def list_clean_names(result: Result, results: list[Result], cut_offs: dict[str, float]) -> list[str]:
-    """Lists up to three names in the same file that nothing objected to.
-
-    Those scored furthest from any cut-off come first.
-    """
-    clean = [
-        r
-        for r in results
-        if r["path"] == result["path"] and not r["findings"] and r["name"] != result["name"]
-    ]
-    clean.sort(key=lambda r: max(r["scores"][check] - cut for check, cut in cut_offs.items()))
-    return list(dict.fromkeys(format_name(r) for r in clean))[:3]
-
-
 def format_name(function: Function | Result) -> str:
     owner = function.get("owner")
     return f"{owner}::{function['name']}" if owner else function["name"]
@@ -1026,9 +1011,6 @@ def main() -> None:
         conventions = list_conventions()
         with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
             results = list(pool.map(lambda function: judge(function, conventions, model), functions))
-        for result in results:
-            if result["findings"]:
-                result["pattern"] = list_clean_names(result, results, model.cut_offs)
 
     if args.json:
         print(json.dumps(results, indent=1))
@@ -1041,8 +1023,6 @@ def main() -> None:
             print(
                 f"{result['path']}:{result['line']} — {format_name(result)} — JUDGE {kind}{score} — {reason}"
             )
-        if result.get("pattern"):
-            print(f"  in the same file, not objected to: {', '.join(result['pattern'])}")
     by = "" if args.conversions else f" by {', '.join(sorted({r['model'] for r in results}))}"
     print(f"{len(flagged)} of {len(results)} functions raised{by}.", file=sys.stderr)
 
