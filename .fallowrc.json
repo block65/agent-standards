@@ -15,7 +15,8 @@
 		"**/.claude/**",
 		"evals/fixture/**",
 		"evals/tasks/**",
-		"evals/.results/**"
+		"evals/.results/**",
+		"skills/*/tests/fixtures/**"
 	],
 	"overrides": [
 		{

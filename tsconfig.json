@@ -4,5 +4,11 @@
 		"@block65/tsconfig/noprojref",
 		"./.claude-plugin/types/tsconfig.json"
 	],
-	"exclude": ["node_modules", "evals/fixture", "evals/tasks", "evals/.results"]
+	"exclude": [
+		"node_modules",
+		"evals/fixture",
+		"evals/tasks",
+		"evals/.results",
+		"skills/*/tests/fixtures"
+	]
 }

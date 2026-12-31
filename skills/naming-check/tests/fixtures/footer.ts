@@ -1,0 +1,2 @@
+function footer() {}
+function getHere() {}
