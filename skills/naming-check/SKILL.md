@@ -56,12 +56,14 @@ another plain verb such as `list` or `delete`, or a predicate such as `is` or
 
 ## Act on the output
 
-Every line is `JUDGE`: a candidate, not a finding. Read the function, its
-callers and the rule, then rule on it. An objection says what is wrong; the
-model cannot write text, so the new name is yours to choose. Read `verbs.json`
-beside this file before you choose one: it says what each verb promises. Take the
-name from the body, and follow the names printed under the objection, which no
-check objected to.
+Each line says that the model predicts a name breaks a rule, with its score and the
+cut-off. A prediction can be wrong, so read the function, its callers and the rule,
+and decide whether you agree. The model does not suggest names. When you agree,
+read these before you choose a new name:
+
+- `${CLAUDE_PLUGIN_ROOT}/engineering/naming.md` says how to choose one.
+- `${CLAUDE_PLUGIN_ROOT}/skills/naming-check/verbs.json` says what each verb
+  promises.
 
 A function without an objection has not been cleared: read it and judge its name
 too.
