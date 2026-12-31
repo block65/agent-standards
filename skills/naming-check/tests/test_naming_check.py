@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Tests for check_names.py. Nothing reaches a model: scores are made up.
+"""Tests for naming_check.py. Nothing reaches a model: scores are made up.
 
-Usage: test_check_names.py
+Usage: test_naming_check.py
 """
 
 import contextlib
@@ -24,7 +24,7 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures"
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(SCRIPTS))
-import check_names as naming  # noqa: E402
+import naming_check as naming  # noqa: E402
 
 JEV = naming.JEV
 # A model on a host that puts the account in the address
@@ -56,7 +56,7 @@ class RepoTestCase(unittest.TestCase):
 
     def run_script(self, *args):
         return subprocess.run(
-            [SCRIPTS / "check_names.py", *args], capture_output=True, text=True, check=False
+            [SCRIPTS / "naming_check.py", *args], capture_output=True, text=True, check=False
         )
 
     def list_names(self, *args):
@@ -114,7 +114,7 @@ class RequestTest(RepoTestCase):
             self.assertEqual(state["function"]["name"], "getName")
             self.assertEqual(state["function"]["language"], "TypeScript")
 
-    def test_conventions_come_from_every_table(self):
+    def test_verbs_that_share_a_convention_go_as_one_entry(self):
         verbs = {row["verbs"] for row in naming.list_conventions()}
         self.assertLessEqual({"get", "build", "parse, serialize", "find"}, verbs)
 
@@ -134,7 +134,7 @@ class RequestTest(RepoTestCase):
         out, err = io.StringIO(), io.StringIO()
         with (
             mock.patch.object(naming, "ask_model", answer),
-            mock.patch.object(sys, "argv", ["check_names.py", "a.ts", "b.ts"]),
+            mock.patch.object(sys, "argv", ["naming_check.py", "a.ts", "b.ts"]),
             mock.patch.dict(os.environ, TYPESAFE_API_KEY="unused"),
             contextlib.redirect_stdout(out),
             contextlib.redirect_stderr(err),
