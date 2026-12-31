@@ -45,9 +45,9 @@ meaning. Changing the wording moves the scores: check the cut-off again after.
 | parse, serialize | For custom or unknown shapes.                    |
 | encode, decode   | For bytes, and encodings such as hex and base64. |
 
-## Not used as prefixes
+## Not commonly used as prefixes
 
-| verb   | convention                                   |
-| :----- | :------------------------------------------- |
-| find   | Not used as a prefix for internal functions. |
-| insert | Not used as a prefix.                        |
+| verb   | convention                                            |
+| :----- | :---------------------------------------------------- |
+| find   | Not commonly used as a prefix for internal functions. |
+| insert | Not commonly used as a prefix.                        |
