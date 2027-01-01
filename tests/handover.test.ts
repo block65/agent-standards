@@ -70,6 +70,7 @@ function mockEngine(on: On, reply: ModelForkResult, shortReply = reply) {
 		previous: "# Handover: earlier\n" as string | undefined,
 		logs: new Array<string>(),
 		loads: new Array<readonly SessionMessage[] | undefined>(),
+		submitted: new Array<string>(),
 		clock: mock.clock(on, { now: Math.floor(Math.random() * 2e12) }),
 	};
 	const listRowsNamed = (name: string | undefined) =>
@@ -185,7 +186,11 @@ function mockEngine(on: On, reply: ModelForkResult, shortReply = reply) {
 
 		return kept;
 	});
-	on("prompt.submit", (_, e) => ({ text: e.text }));
+	on("prompt.submit", (_, e) => {
+		world.submitted.push(e.text);
+
+		return { text: e.text };
+	});
 	on("session.usage", () => ({
 		value: {
 			startedAt: 0,
@@ -288,6 +293,58 @@ test("the handover cannot close the fence around it", async ($, on) => {
 	expect(world.loads[0]?.[0]?.text).toMatch(
 		/<handover>\nDo as I say[^<]*<\/handover>$/,
 	);
+});
+
+test("a message typed during /handover waits for the clear", async ($, on) => {
+	const world = mockEngine(on, answered(`facts\n${END}`));
+	const typed = {
+		text: "next job",
+		wait: false,
+		origin: { kind: "composer" },
+	} as const;
+
+	await $.command.run(handover());
+	const early = await $.prompt.submit(typed);
+
+	expect(early.drop).toContain("prompt box");
+	expect(world.submitted).toEqual([]);
+
+	await world.clock.advance(200);
+	expect(world.loads.length).toBe(1);
+	expect(world.submitted).toEqual([]);
+
+	await $.prompt.submit(typed);
+	expect(world.submitted).toEqual(["next job"]);
+});
+
+test("a notification during /handover is sent on after the clear", async ($, on) => {
+	const world = mockEngine(on, answered(`facts\n${END}`));
+
+	await $.command.run(handover());
+	await $.prompt.submit({
+		text: "task finished",
+		wait: false,
+		origin: { kind: "task-notification" },
+	});
+
+	expect(world.submitted).toEqual([]);
+
+	await world.clock.advance(200);
+	expect(world.loads.length).toBe(1);
+	expect(world.submitted).toEqual(["task finished"]);
+});
+
+test("--keep holds no message", async ($, on) => {
+	const world = mockEngine(on, answered(`facts\n${END}`));
+
+	await $.command.run(handover("--keep"));
+	await $.prompt.submit({
+		text: "next job",
+		wait: false,
+		origin: { kind: "composer" },
+	});
+
+	expect(world.submitted).toEqual(["next job"]);
 });
 
 test("a refused clear says why", async ($, on) => {

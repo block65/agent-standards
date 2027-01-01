@@ -7,6 +7,12 @@ import type {
 } from "claude-code";
 import { fence } from "./fence.ts";
 import {
+	createPromptHold,
+	type PromptHold,
+	registerPromptHold,
+	submitDeliveries,
+} from "./handover-hold.ts";
+import {
 	listMessages,
 	registerMidTurnMessages,
 	registerTypedPrompts,
@@ -400,12 +406,25 @@ async function clearOnceConfirmed(
 	}
 }
 
+async function clearThenRelease(
+	$: EngineInterface,
+	path: string,
+	scan: SecretScan,
+	hold: PromptHold,
+) {
+	await clearOnceConfirmed($, path, scan);
+	await submitDeliveries($, hold.stop());
+}
+
 export function registerHandover(on: On) {
+	const hold = createPromptHold();
+
 	// A cache serves only the model that wrote it, and the engine reports it warm after /model
 	let cachedModel: string | undefined;
 
 	registerMidTurnMessages(on);
 	registerTypedPrompts(on);
+	registerPromptHold(on, hold);
 
 	on("turn.complete", async ($, e, next) => {
 		if (e.agentId === undefined) {
@@ -456,7 +475,8 @@ export function registerHandover(on: On) {
 
 		// Loading is refused while this hook holds the conversation, so a timer does it once the
 		// command has returned
-		$.clock.after(200, () => clearOnceConfirmed($, path, scan));
+		hold.start();
+		$.clock.after(200, () => clearThenRelease($, path, scan, hold));
 
 		return {
 			text: `Handover written to ${path}. ${formatClearStatus(scan)} ${notes}`,
