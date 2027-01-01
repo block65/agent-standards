@@ -62,6 +62,8 @@ unit or component level; e2e keeps one representative shape.
   the production API (a `[seed]` helper calls `[create]`). Write to the
   backend directly only for states the application cannot produce: expired
   rows, orphaned references, corrupted state.
+- **Code samples** a test feeds to a tool live in `tests/fixtures/`, with
+  harmless content. Write a script's tests in the script's language.
 - **Name tests by behaviour.** The title says what the caller or user observes,
   not which function or request runs.
 

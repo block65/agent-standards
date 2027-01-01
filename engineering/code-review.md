@@ -10,6 +10,9 @@ Defects recur in these places; the list is not the limit of the search.
   precedent for the case. Find the sibling that solved it and copy its form;
   where the project keeps a glossary, name things only with its terms, and add
   a term there before using it.
+- More code than the result needs. Of two versions that achieve the same result,
+  the shorter is generally better. Code that exists only to handle problems the
+  design created is a sign to change the design.
 - Copy-pasted code, and a change to one function in a set that misses its
   counterparts.
 - Data split or reshaped only to be reassembled later in the same path.
@@ -27,6 +30,9 @@ Defects recur in these places; the list is not the limit of the search.
 - A lint warning in the changed lines. A warning that the existing code still
   trips is not a licence for new code; fix it, and never turn a rule off for
   convenience.
+- One language written inside another, in a string or heredoc: a shell script
+  holding Python, a test holding a source sample. Put it in a file of its own
+  type, where it can be highlighted, formatted and checked.
 - Inconsistent terminology.
 - A renamed type whose old name survives in nearby comments and variables.
 - A comment the change left behind; see [Comments](comments.md).
