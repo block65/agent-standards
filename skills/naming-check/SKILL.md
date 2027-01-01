@@ -1,6 +1,6 @@
 ---
 name: naming-check
-description: "Asks a decision model, Jev by default, which naming rules the functions a change adds or edits break, then rules on what it raises. Covers TypeScript, JavaScript and Rust. Use when the user says 'check my function names', 'naming check', 'jev naming', 'are these names any good', or asks whether a function's name fits its body. Pass file paths as args to check every function in those files instead of a diff."
+description: "Asks a decision model, Jev by default, which naming rules the functions and variables a change adds or edits break, then rules on what it raises. Covers TypeScript, JavaScript and Rust. Use when the user says 'check my function names', 'naming check', 'jev naming', 'are these names any good', 'is this name casual or slang', or asks whether a function's name fits its body. Pass file paths as args to check every function in those files instead of a diff."
 allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/skills/naming-check/scripts/naming_check.py *), Bash(git symbolic-ref --short refs/remotes/origin/HEAD), Read, Edit
 ---
 
@@ -40,9 +40,9 @@ report.
 
 ## The checks
 
-The model answers one narrow question per rule, in three requests for each
-function. A check objects when the score reaches its cut-off. These are the
-cut-offs for Jev.
+The model answers one narrow question per rule, in four requests for each
+function, and one more for every 20 variables and parameters it declares. A check
+objects when the score reaches its cut-off. These are the cut-offs for Jev.
 
 | check       | objects from | rule                                                                      |
 | :---------- | :----------- | :------------------------------------------------------------------------ |
@@ -50,6 +50,10 @@ cut-offs for Jev.
 | `untrue`    | 0.75         | The verb means what `verbs.json` says it means.                           |
 | `ambiguous` | 0.4          | No vague, ambiguous or invented words.                                    |
 | `number`    | 0.5          | A noun's number fits its verb: `listCupboardItems`, never `listCupboard`. |
+| `casual`    | 0.4          | The precise term an engineer would use, not casual wording or slang.      |
+
+`casual` also covers variables and parameters. The other checks cover function
+names only.
 
 `noun` never objects to a name that starts with a verb from `verbs.json`,
 another plain verb such as `list` or `delete`, or a predicate such as `is` or
@@ -80,6 +84,8 @@ repository's own code with the scores in view:
   objected to the project's own terms or to a product name, so dismiss it when
   the word is one the project defines. A higher score is not proof.
 - `number` has not objected to anything there yet.
+- `casual` is a question to check: 14 of 21 were right. Dismiss it for the
+  project's own terms, and for a name that is plain but short.
 
 `conversion` is a Rust function that only turns one of the repository's types
 into another. Make it the `From` or `TryFrom` impl named in the finding, unless
@@ -97,9 +103,13 @@ itself, without the model.
   to change what they check against, then check the cut-offs again: changing the
   wording moves the scores. A verb that is not listed has its plain meaning.
 - `number` misses a singular container noun, such as `listInbox`.
-- Only functions are checked, not variables or fields. In TypeScript and
-  JavaScript that leaves out class and object methods, and an arrow function
-  with type parameters or a function type on its variable.
+- `casual` misses an everyday verb that is not slang, such as `take_string` for a
+  function that reads one. Look for those yourself.
+- Fields, types, constants outside a function, destructured names in TypeScript
+  and JavaScript, names in Rust `match` arms, and variables of one or two letters
+  are not checked. In TypeScript and JavaScript neither are class and object
+  methods, and an arrow function with type parameters or a function type on its
+  variable.
 - No check looks for a name for a time such as `getCreatedAt`. Use the
   tense-less form, `create_time`.
 

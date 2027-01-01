@@ -153,7 +153,46 @@ class RequestTest(RepoTestCase):
                 f"b.ts:2 — header — {prediction}",
             ],
         )
-        self.assertEqual(err.getvalue(), "2 of 4 functions raised by test-model.\n")
+        self.assertEqual(err.getvalue(), "2 of 4 names raised by test-model.\n")
+
+    def test_a_casual_variable_is_reported_with_its_function(self):
+        self.copy_fixture("casual_names.ts", "a.ts")
+        scores = {"casual": 0.9, "stuff": 0.95}
+
+        def answer(_, state, questions):
+            return {
+                "model": "test-model",
+                "answers": {check: {"noul": scores.get(check, 0.1)} for check in questions},
+            }
+
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            mock.patch.object(naming, "ask_model", answer),
+            mock.patch.object(sys, "argv", ["naming_check.py", "a.ts"]),
+            mock.patch.dict(os.environ, TYPESAFE_API_KEY="unused"),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
+            naming.main()
+
+        predicts = "test-model predicts that this name breaks"
+        self.assertEqual(
+            out.getvalue().splitlines(),
+            [
+                f"a.ts:1 — grabHost — {predicts} `casual` (0.90, cut-off 0.4)",
+                f"a.ts:2 — stuff in grabHost — {predicts} `casual` (0.95, cut-off 0.4)",
+            ],
+        )
+        self.assertEqual(err.getvalue(), "2 of 3 names raised by test-model.\n")
+
+    def test_every_variable_gets_a_question_of_its_own(self):
+        names = [f"name{i}" for i in range(naming.MAX_VARIABLES_PER_REQUEST + 1)]
+        self.copy_fixture("casual_names.ts", "a.ts")
+        [function] = naming.list_target_functions({"a.ts": None}, None)
+        function["variables"] = [{"name": name, "line": 1} for name in names]
+        _, *requests = naming.build_casual_requests(function)
+        self.assertEqual([name for _, questions in requests for name in questions], names)
+        self.assertEqual(len(requests), 2)
 
 
 class TargetTest(RepoTestCase):
@@ -379,6 +418,23 @@ class TypeScriptTest(RepoTestCase):
         self.copy_fixture("declarations.ts", "a.ts")
         self.assertEqual(self.list_names("a.ts"), ["getName", "toId"])
 
+    def test_variables_belong_to_the_innermost_function_and_exclude_destructured_names(self):
+        self.copy_fixture("variables.ts", "a.ts")
+        outer, inner = naming.list_target_functions({"a.ts": None}, None)
+        self.assertEqual(
+            [(variable["name"], variable["line"]) for variable in outer["variables"]],
+            [
+                ("retryLimit", 1),
+                ("recipient", 2),
+                ("lines", 3),
+                ("row", 3),
+                ("cell", 3),
+                ("line", 4),
+                ("total", 5),
+            ],
+        )
+        self.assertEqual([variable["name"] for variable in inner["variables"]], ["price", "amount"])
+
     def test_a_statement_that_starts_with_a_bracket_is_not_part_of_the_function_above(self):
         self.assertEqual(self.list_spans("bracket_statement.ts"), [("setUp", 1, 3)])
 
@@ -405,6 +461,14 @@ class RustTest(RepoTestCase):
     def test_a_method_carries_its_type_and_a_nested_helper_does_not(self):
         self.copy_fixture("methods.rs", "a.rs")
         self.assertEqual(self.list_names("a.rs"), ["Cache::load", "helper", "free"])
+
+    def test_variables_are_listed_from_parameters_patterns_and_closures(self):
+        self.copy_fixture("variables.rs", "a.rs")
+        [function] = naming.list_target_functions({"a.rs": None}, None)
+        self.assertEqual(
+            " ".join(variable["name"] for variable in function["variables"]),
+            "reader is_valid buffer name value length index byte label item sum next",
+        )
 
     def test_trait_impls_new_and_main_are_left_out(self):
         self.copy_fixture("trait_impls.rs", "a.rs")
