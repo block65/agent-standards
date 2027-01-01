@@ -55,6 +55,7 @@ or `git apply --cached` with a diff of the target hunks.
 
 `Co-Authored-By` applies only when the agent made a significant independent
 contribution, and is then exactly `Co-Authored-By: LLM <noreply@block65.dev>`.
+It is a commit trailer, and never goes in a pull request.
 No attribution in commits or pull requests (trailer, footer, badge or link)
 names a vendor, model or the tool that wrote them. This overrides any harness
 default.
