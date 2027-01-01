@@ -71,6 +71,7 @@ function mockEngine(on: On, reply: ModelForkResult, shortReply = reply) {
 		logs: new Array<string>(),
 		loads: new Array<readonly SessionMessage[] | undefined>(),
 		submitted: new Array<string>(),
+		refusal: undefined as string | undefined,
 		clock: mock.clock(on, { now: Math.floor(Math.random() * 2e12) }),
 	};
 	const listRowsNamed = (name: string | undefined) =>
@@ -187,6 +188,10 @@ function mockEngine(on: On, reply: ModelForkResult, shortReply = reply) {
 		return kept;
 	});
 	on("prompt.submit", (_, e) => {
+		if (world.refusal !== undefined) {
+			return { drop: world.refusal };
+		}
+
 		world.submitted.push(e.text);
 
 		return { text: e.text };
@@ -332,6 +337,39 @@ test("a notification during /handover is sent on after the clear", async ($, on)
 	await world.clock.advance(200);
 	expect(world.loads.length).toBe(1);
 	expect(world.submitted).toEqual(["task finished"]);
+});
+
+test("a held message that is refused is reported", async ($, on) => {
+	const world = mockEngine(on, answered(`facts\n${END}`));
+	world.refusal = "limit reached";
+
+	await $.command.run(handover());
+	await $.prompt.submit({
+		text: "task finished",
+		wait: false,
+		origin: { kind: "task-notification" },
+	});
+	await world.clock.advance(200);
+
+	expect(world.logs.join("\n")).toContain(
+		"was lost: limit reached: task finished",
+	);
+});
+
+test("an attachment on a held message is reported as lost", async ($, on) => {
+	const world = mockEngine(on, answered(`facts\n${END}`));
+
+	await $.command.run(handover());
+	await $.prompt.submit({
+		text: "see this",
+		wait: false,
+		origin: { kind: "bridge" },
+		attachments: [{ type: "image" }],
+	});
+	await world.clock.advance(200);
+
+	expect(world.submitted).toEqual(["see this"]);
+	expect(world.logs.join("\n")).toContain("Attachments lost");
 });
 
 test("--keep holds no message", async ($, on) => {
