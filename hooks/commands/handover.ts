@@ -7,12 +7,6 @@ import type {
 } from "claude-code";
 import { fence } from "./fence.ts";
 import {
-	createPromptHold,
-	type PromptHold,
-	registerPromptHold,
-	submitDeliveries,
-} from "./handover-hold.ts";
-import {
 	listMessages,
 	registerMidTurnMessages,
 	registerTypedPrompts,
@@ -406,25 +400,37 @@ async function clearOnceConfirmed(
 	}
 }
 
-async function clearThenRelease(
-	$: EngineInterface,
-	path: string,
-	scan: SecretScan,
-	hold: PromptHold,
-) {
-	await clearOnceConfirmed($, path, scan);
-	await submitDeliveries($, hold.stop());
-}
-
 export function registerHandover(on: On) {
-	const hold = createPromptHold();
-
 	// A cache serves only the model that wrote it, and the engine reports it warm after /model
 	let cachedModel: string | undefined;
 
+	// Pending from when the command returns until the conversation is cleared or kept
+	let clearing: Promise<void> | undefined;
+
 	registerMidTurnMessages(on);
 	registerTypedPrompts(on);
-	registerPromptHold(on, hold);
+
+	// A message queued behind /handover starts a turn, and the engine refuses to clear during one.
+	// Making it wait here blocks the clear too, so it is refused and sent again afterwards
+	on("prompt.submit", ($, e, next) => {
+		if (clearing === undefined) {
+			return next(e);
+		}
+
+		if (e.origin.kind === "composer") {
+			return {
+				drop: "/handover is clearing the conversation. Your message is back in the prompt box: send it once that is done",
+			};
+		}
+
+		// Only a Remote Control message is the user's own words
+		const author = e.origin.kind === "bridge" ? { asUser: true as const } : {};
+		void clearing.then(() => $.prompt.submit({ text: e.text, ...author }));
+
+		return {
+			drop: "Sent again, without attachments, once /handover has cleared the conversation",
+		};
+	});
 
 	on("turn.complete", async ($, e, next) => {
 		if (e.agentId === undefined) {
@@ -475,8 +481,13 @@ export function registerHandover(on: On) {
 
 		// Loading is refused while this hook holds the conversation, so a timer does it once the
 		// command has returned
-		hold.start();
-		$.clock.after(200, () => clearThenRelease($, path, scan, hold));
+		clearing = new Promise((resolve) => {
+			$.clock.after(200, async () => {
+				await clearOnceConfirmed($, path, scan);
+				clearing = undefined;
+				resolve();
+			});
+		});
 
 		return {
 			text: `Handover written to ${path}. ${formatClearStatus(scan)} ${notes}`,
