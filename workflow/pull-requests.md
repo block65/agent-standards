@@ -1,12 +1,15 @@
 # Pull Request Authoring
 
+Follow [Writing (Base)](../writing/base.md) in the title and body, but write
+each paragraph of the body on one line: GitHub shows every line break in it.
+
 ## Title, label and issue
 
-GitHub writes a project's release notes from the titles of the pull requests
-merged since the last release, so the title is the change's record. Title a
-pull request in plain words for what it does for the people who use the
-product, never as a conventional-commit subject; the commits keep the
-[Git](git.md) format.
+GitHub's generated release notes copy the title of each pull request merged
+since the last release, word for word. Title a pull request in plain words for
+what it does for the people who use the product, never as a conventional-commit
+subject; the commits keep the [Git](git.md) format. When squash merging, give
+the squash commit a conventional-commit subject and leave the title plain.
 
 BAD:
 
@@ -21,8 +24,9 @@ Show [Record]s that have no [Field] on the [Page]
 ```
 
 Where the project has `area/*` labels, label a pull request with the one for
-the surface its change shows in, since the release notes group by it. Work no
-user sees takes the project's internal area.
+the surface its change shows in; generated release notes group by label where
+`.github/release.yml` says so. Work no user sees takes the project's internal
+area.
 
 Every pull request has an issue, and one issue may have several pull requests.
 A pull request that fully resolves its issue carries `Closes #N` so a squash
@@ -37,18 +41,19 @@ from a fork of a private repository, so it merges with no CI.
 The body states why, not what. A body writable from `git diff` alone gets
 rewritten as why.
 
-Write at most two paragraphs of prose, in the present tense, describing the tree
-after the merge. State what the change enables, who gains from it, and by how
-much where that is measurable. Add a line where one of these applies:
+Write at most two paragraphs of prose. A fix explains the issue it fixes, to a
+reader who has never met it: what goes wrong for the user, what triggers it, and
+what it costs them, then one sentence on what happens now. Any other change, in
+the present tense, states what it enables, who gains from it, and by how much
+where that is measurable. Add a line where one of these applies:
 
 - a rejected alternative a reviewer would otherwise propose, with the reason
 - an order the merge depends on: a migration, a dependent release, a flag to
   flip first
 - verification performed by hand
 
-Keep it forward-looking. A fix states the failure it removes in one line, and
-a migration names what a consumer changes; leave out the prior behaviour and
-denials of worries nobody raised.
+A migration names what a consumer changes. Outside a fix, leave out the prior
+behaviour. Leave out denials of worries nobody raised.
 
 Outside a release pull request, name no version: the number depends on what
 merges first, so the release notes carry it.
@@ -76,3 +81,19 @@ GOOD: states the gain, its size, and the work left for consumers
 [Consumer] ships [Measure] less [Resource]. A [Caller] on the default [Setting]
 needs no change; one that set [Option] names its [Item]s through [Api].
 ```
+
+GOOD: a fix, explaining the issue
+
+```text
+[Action] on a [Record] fails when [Condition]. The [Page] shows [Symptom], and
+the user has to [Workaround], which costs [Measure] each time. [Action] now
+completes.
+```
+
+## Review findings
+
+Before asking for approval, fix every valid review finding, a bot's included,
+push, and resolve its thread. Answer a finding that is wrong with the reason. A
+bare link to an open pull request in the user's own repository is a request to
+do this. Resolve a thread with the GraphQL `resolveReviewThread` mutation, since
+`gh pr` has no command for it.

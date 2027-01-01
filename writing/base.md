@@ -26,6 +26,9 @@ Applies to all writing.
   sentence with its claim, and let sentence order carry the link.
 - **Em-dashes:** Join clauses with a comma, colon, or full stop. Keep the
   em-dash for a parenthetical aside.
+- **Code font for names typed or run:** Put commands, packages, binaries, flags
+  and file paths in backticks, in titles as well as body text: `[command]`, not
+  [command].
 - **Wrap at 80 columns:** Markdown is read in terminals and diffs. Leave
   frontmatter, code fences and tables alone.
 
