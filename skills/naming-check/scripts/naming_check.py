@@ -55,7 +55,7 @@ JEV = Model(
     "jev-1.16.0",
     "https://api.typesafe.ai/v1/systemone",
     "TYPESAFE_API_KEY",
-    {"noun": 0.7, "untrue": 0.75, "ambiguous": 0.4, "number": 0.5},
+    {"noun": 0.7, "untrue": 0.75, "ambiguous": 0.4, "number": 0.5, "casual": 0.4},
 )
 # To add a model, add it here and to the table in SKILL.md
 MODELS = {model.name: model for model in (JEV,)}
@@ -67,6 +67,9 @@ MAX_FUNCTIONS = 300
 MAX_CALLS = 6
 MAX_CALL_LENGTH = 300
 MAX_ATTEMPTS = 4
+MAX_VARIABLES_PER_REQUEST = 20
+# Shorter names, such as `i` and `e`, follow conventions and not wording
+MIN_VARIABLE_LENGTH = 3
 SCRIPT_EXTENSIONS = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
 RUST_EXTENSIONS = (".rs",)
 EXTENSIONS = SCRIPT_EXTENSIONS + RUST_EXTENSIONS
@@ -98,6 +101,7 @@ RULES = {
     "untrue": "the verb means what verbs.json says it means",
     "ambiguous": "no vague, ambiguous or invented words",
     "number": "a noun's number fits its verb: listCupboardItems, never listCupboard",
+    "casual": "the precise term an engineer would use, not casual wording or slang",
 }
 
 # The cut-offs were tuned on this exact wording and grouping
@@ -139,6 +143,10 @@ FORM_QUESTIONS = {
         ),
     },
 }
+CASUAL_INSTRUCTIONS = (
+    "True or false: {name} is casual, conversational or slang wording, and not the precise technical "
+    "term a professional software engineer would use."
+)
 
 # The first and last line of a change
 Lines = tuple[int, int]
@@ -148,6 +156,13 @@ State = dict[str, Any]
 Questions = dict[str, dict[str, str]]
 
 
+class Variable(TypedDict):
+    """A variable or parameter that a function declares."""
+
+    name: str
+    line: int
+
+
 class Function(TypedDict):
     path: str
     name: str
@@ -155,6 +170,7 @@ class Function(TypedDict):
     line: int
     end_line: int
     source: str
+    variables: NotRequired[list[Variable]]
     commit: NotRequired[str | None]
     # Rust only
     owner: NotRequired[str | None]
@@ -183,6 +199,8 @@ class Result(TypedDict):
     name: str
     exported: bool
     owner: str | None
+    # The function that declares it, where the name is a variable's
+    declared_in: NotRequired[str]
     model: NotRequired[str]
     scores: NotRequired[dict[str, float]]
     findings: list[Finding]
@@ -749,6 +767,85 @@ def find_conversion_trait(function: Function) -> str | None:
     return f"{'TryFrom' if match['result'] else 'From'}<{borrow}{source}> for {target}"
 
 
+RUST_LET = re.compile(r"\blet\s+(?P<pattern>[^=;{]*?)\s*(?:(?<!:):(?!:)|=|;)")
+RUST_FOR = re.compile(r"\bfor\s+(?P<pattern>[^{;]*?)\s+in\b")
+RUST_CLOSURE = re.compile(r"(?:[(,=]|\bmove)\s*\|(?P<pattern>[^|]*)\|")
+RUST_PARAMETER = re.compile(r"[(,]\s*(?:mut\s+)?(?P<name>[a-z_]\w*)\s*:(?!:)")
+# A name that a pattern binds, and not a path, a variant or a type
+RUST_BINDING = re.compile(r"(?<![\w:'])(?!(?:mut|ref)\b)[a-z_]\w*\b(?!\s*(?:::|\())")
+SCRIPT_VARIABLE = re.compile(r"\b(?:const|let|var)\s+(?P<name>[A-Za-z_$][\w$]*)")
+SCRIPT_BARE_PARAMETER = re.compile(r"(?<![\w$.])(?P<name>[A-Za-z_$][\w$]*)\s*=>")
+SCRIPT_PARAMETER = re.compile(r"\s*(?:\.\.\.)?(?P<name>[A-Za-z_$][\w$]*)")
+
+
+def find_rust_variables(code: str) -> list[tuple[int, str]]:
+    """Finds the names that parameters, `let`, `for` and closures bind, with their offsets."""
+    body = find_rust_body(code, 0)
+    found = [(match.start("name"), match["name"]) for match in RUST_PARAMETER.finditer(code, 0, body or 0)]
+    for declaration in (RUST_LET, RUST_FOR, RUST_CLOSURE):
+        for match in declaration.finditer(code, body or 0):
+            # a closure's parameters can carry types
+            pattern = re.sub(r"(?<!:):(?!:)[^,]*", lambda type_: " " * len(type_[0]), match["pattern"])
+            found += [
+                (match.start("pattern") + name.start(), name[0]) for name in RUST_BINDING.finditer(pattern)
+            ]
+    return found
+
+
+def find_script_variables(code: str) -> list[tuple[int, str]]:
+    """Finds the names that parameters, `const`, `let` and `var` declare, with their offsets.
+
+    That leaves out destructured names, which another declaration chose.
+    """
+    found = [
+        (match.start("name"), match["name"])
+        for declaration in (SCRIPT_VARIABLE, SCRIPT_BARE_PARAMETER)
+        for match in declaration.finditer(code)
+    ]
+    for opening in re.finditer(r"\(", code):
+        start = opening.end()
+        close = find_matching(code, start - 1, "(", ")")
+        is_parameter_list = re.search(
+            r"\bfunction\b\s*\*?\s*[\w$]*\s*(?:<[^()]*>)?\s*$", code[: start - 1]
+        ) or re.match(r"\s*(?::[^=;{]*?)?=>", code[close + 1 : close + 300])
+        if not is_parameter_list:
+            continue
+        depth = 0
+        is_start = True
+        for i in range(start, close):
+            if is_start and (match := SCRIPT_PARAMETER.match(code, i, close)):
+                found.append((match.start("name"), match["name"]))
+            is_start = code[i] == "," and depth == 0
+            # the `>` of an arrow closes nothing
+            if code[i] in "([{<":
+                depth += 1
+            elif code[i] in ")]}" or (code[i] == ">" and code[i - 1] != "="):
+                depth -= 1
+    return found
+
+
+def collect_variables(function: Function, others: list[Function]) -> list[Variable]:
+    """Lists the variables a function declares, without those of a listed function inside it."""
+    source = function["source"]
+    if function["path"].endswith(RUST_EXTENSIONS):
+        found = find_rust_variables(blank_out_rust_non_code(source))
+    else:
+        has_jsx = not function["path"].endswith((".ts", ".mts", ".cts"))
+        found = find_script_variables(blank_out_non_code(source, has_jsx=has_jsx))
+    inner = [
+        (other["line"], other["end_line"])
+        for other in others
+        if function["line"] < other["line"] and other["end_line"] <= function["end_line"]
+    ]
+    variables: dict[str, Variable] = {}
+    for offset, name in sorted(found):
+        line = function["line"] + source.count("\n", 0, offset)
+        is_inner = any(first <= line <= last for first, last in inner)
+        if len(name) >= MIN_VARIABLE_LENGTH and name != function["name"] and not is_inner:
+            variables.setdefault(name, {"name": name, "line": line})
+    return list(variables.values())
+
+
 def build_conversion_findings(function: Function) -> list[Finding]:
     trait = find_conversion_trait(function)
     return [("conversion", f"reads as a plain conversion; consider `impl {trait}`")] if trait else []
@@ -896,6 +993,36 @@ def build_requests(function: Function, conventions: list[dict[str, str]]) -> lis
     ]
 
 
+def build_casual_requests(function: Function) -> list[tuple[State, Questions]]:
+    """Builds the requests about the wording of a function's name and its variables' names.
+
+    Each name has its own question: asked about a whole function at once, the model
+    misses one casual name among plain ones.
+    """
+    state = {
+        "function": {
+            "language": get_language(function["path"]),
+            "name": function["name"],
+            "source": function["source"],
+        }
+    }
+    casual = CASUAL_INSTRUCTIONS.format(name="`function.name`")
+    requests: list[tuple[State, Questions]] = [(state, {"casual": {"type": "noul", "instructions": casual}})]
+    names = [variable["name"] for variable in function.get("variables", [])]
+    for start in range(0, len(names), MAX_VARIABLES_PER_REQUEST):
+        questions = {
+            name: {
+                "type": "noul",
+                "instructions": CASUAL_INSTRUCTIONS.format(
+                    name=f"the name `{name}`, declared in `function.source`,"
+                ),
+            }
+            for name in names[start : start + MAX_VARIABLES_PER_REQUEST]
+        }
+        requests.append((state, questions))
+    return requests
+
+
 def list_objections(name: str, scores: dict[str, float], cut_offs: dict[str, float]) -> list[str]:
     """Lists the checks that object to a name, given the model's score for each."""
     unmarked = re.sub(r"^(maybe|dangerous)_?(?=[A-Za-z])", "", name)
@@ -908,10 +1035,12 @@ def list_objections(name: str, scores: dict[str, float], cut_offs: dict[str, flo
     ]
 
 
-def judge(function: Function, conventions: list[dict[str, str]], model: Model) -> Result:
+def judge(function: Function, conventions: list[dict[str, str]], model: Model) -> list[Result]:
+    """Scores a function's name, then the names of its variables."""
     scores: dict[str, float] = {}
     answered_by = set()
-    for state, questions in build_requests(function, conventions):
+    name_request, *variable_requests = build_casual_requests(function)
+    for state, questions in [*build_requests(function, conventions), name_request]:
         reply = ask_model(model, state, questions)
         answered_by.add(reply["model"])
         scores |= {check: reply["answers"][check]["noul"] for check in questions}
@@ -921,7 +1050,29 @@ def judge(function: Function, conventions: list[dict[str, str]], model: Model) -
     result = build_result(function, build_conversion_findings(function) + objections)
     result["model"] = ", ".join(sorted(answered_by))
     result["scores"] = scores
-    return result
+    results = [result]
+
+    casual_scores: dict[str, float] = {}
+    for state, questions in variable_requests:
+        answers = ask_model(model, state, questions)["answers"]
+        casual_scores |= {name: answers[name]["noul"] for name in questions}
+    for variable in function.get("variables", []):
+        score = casual_scores[variable["name"]]
+        is_casual = score >= model.cut_offs["casual"]
+        results.append(
+            {
+                "path": function["path"],
+                "line": variable["line"],
+                "name": variable["name"],
+                "exported": False,
+                "owner": None,
+                "declared_in": format_name(function),
+                "findings": [("casual", RULES["casual"])] if is_casual else [],
+                "model": result["model"],
+                "scores": {"casual": score},
+            }
+        )
+    return results
 
 
 def format_name(function: Function | Result) -> str:
@@ -955,11 +1106,13 @@ def list_target_functions(targets: dict[str, list[Lines] | None], commit: str | 
         text = read_source(path, commit)
         if text is None or is_generated(text):
             continue
-        for function in collect_functions(path, text):
+        in_file = collect_functions(path, text)
+        for function in in_file:
             if changes is None or any(
                 function["line"] <= last and first <= function["end_line"] for first, last in changes
             ):
-                functions.append({**function, "commit": commit})
+                variables = collect_variables(function, in_file)
+                functions.append({**function, "variables": variables, "commit": commit})
     return functions
 
 
@@ -1010,7 +1163,8 @@ def main() -> None:
             raise SystemExit(f"{model.name} needs {' and '.join(missing)}, not set in the environment")
         conventions = list_conventions()
         with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-            results = list(pool.map(lambda function: judge(function, conventions, model), functions))
+            judged = pool.map(lambda function: judge(function, conventions, model), functions)
+            results = [result for results_of_one in judged for result in results_of_one]
 
     if args.json:
         print(json.dumps(results, indent=1))
@@ -1026,9 +1180,10 @@ def main() -> None:
         ]
         if broken:
             claims.append(f"{result['model']} predicts that this name breaks {' and '.join(broken)}")
-        print(f"{result['path']}:{result['line']} — {format_name(result)} — {'; '.join(claims)}")
+        place = f" in {result['declared_in']}" if "declared_in" in result else ""
+        print(f"{result['path']}:{result['line']} — {format_name(result)}{place} — {'; '.join(claims)}")
     by = "" if args.conversions else f" by {', '.join(sorted({r['model'] for r in results}))}"
-    print(f"{len(flagged)} of {len(results)} functions raised{by}.", file=sys.stderr)
+    print(f"{len(flagged)} of {len(results)} names raised{by}.", file=sys.stderr)
 
 
 if __name__ == "__main__":

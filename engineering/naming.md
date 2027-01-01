@@ -1,7 +1,7 @@
 # Naming
 
-Applies to function names in every language. The language standards add their
-own conventions on top.
+Applies to every name in every language: functions, variables, parameters,
+fields, types and files. The language standards add their own conventions on top.
 
 - **Name a function for everything it does.** A `get[Thing]` that also seeds a
   database hides its side effects from every caller; name the whole job, or
@@ -26,7 +26,16 @@ own conventions on top.
 - **Plain technical words:** Name things with the standard technical English a
   reader already knows (`get`, `list`, `create`, `merge`, `parse`, `count`),
   never a synonym or an inventive word. A reader skimming the code, human or
-  agent, should understand a name on the first pass.
+  agent, should understand a name on the first pass. Use the technical
+  verb for the operation: `parse_host`, not `grab_host`; `read_string`, not
+  `take_string`.
+- **Name a value with the noun for what it holds,** plus the unit where the type
+  does not carry it: `timeout_secs`, not `how_long`; `retry_count`, not
+  `how_many`; `owner`, not `who`. A question or a phrase from speech is not a
+  name.
+- **Code is not a person.** It does not want, know, try, remember or give up, so
+  name the state or the operation: `is_required`, not `wants_[thing]`;
+  `retries_exhausted`, not `gave_up`.
 - **Rename from the body again** when a name is rejected, in the same plain
   words: swapping one word, or reaching for a rarer synonym, keeps the fault.
 - **Rename everything that shares the word.** A function's old word usually lives
