@@ -955,10 +955,10 @@ test("a possible secret stops the clearing and is named without its value", asyn
 
 	const path = [...world.files.keys()][0];
 	expect(result.text).toContain(
-		`${path}. Nothing cleared yet. Possible secrets: line 3 (github-pat)`,
+		`${path}. Nothing cleared yet. Possible secrets: ${path}:3 (github-pat)`,
 	);
 	expect(world.questions[0]).toContain(
-		`Possible secrets: line 3 (github-pat). If it holds a real secret, edit ${path} first`,
+		`Possible secrets: ${path}:3 (github-pat). If the handover holds a real secret, edit it first`,
 	);
 	expect(
 		[result.text, ...world.questions, ...world.logs].join(""),
@@ -966,6 +966,20 @@ test("a possible secret stops the clearing and is named without its value", asyn
 	expect(world.files.size).toBe(1);
 	expect(world.loads).toEqual([]);
 	expect(world.logs.at(-1)).toContain("Conversation not cleared. The handover");
+});
+
+test("a message typed while the question is open is told how to answer it", async ($, on) => {
+	const world = mockEngine(on, answered(`facts\n${END}`));
+	world.scan = buildScanResultWithSecret;
+
+	await $.command.run(handover());
+	const typed = await $.prompt.submit({
+		text: "next job",
+		wait: false,
+		origin: { kind: "composer" },
+	});
+
+	expect(typed.drop).toContain("waiting for your answer. Press ctrl+s");
 });
 
 test("the user can keep the conversation after a possible secret", async ($, on) => {
