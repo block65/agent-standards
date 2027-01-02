@@ -16,12 +16,12 @@ export type SecretScan = {
 	shouldAsk?: boolean;
 };
 
-function listHits(stdout: string) {
+function listHits(stdout: string, path: string) {
 	const hits = [...stdout.matchAll(FINGERPRINT)].map(
-		([, rule, line]) => `line ${line} (${rule})`,
+		([, rule, line]) => `${path}:${line} (${rule})`,
 	);
 
-	return hits.length > 0 ? hits : ["line and rule not reported"];
+	return hits.length > 0 ? hits : [`${path} (line and rule not reported)`];
 }
 
 async function runGitleaks($: EngineInterface, path: string) {
@@ -41,7 +41,7 @@ async function runGitleaks($: EngineInterface, path: string) {
 	);
 
 	if (exitCode === HIT_EXIT_CODE) {
-		return { secrets: listHits(stdout) };
+		return { secrets: listHits(stdout, path) };
 	}
 
 	// A scan that ran and broke proves nothing, so the user decides, as for a hit
@@ -86,6 +86,12 @@ export function formatClearStatus(scan: SecretScan) {
 		: "Clearing the conversation to it.";
 }
 
+export function formatDrop(scan: SecretScan) {
+	return requiresAnswer(scan)
+		? "/handover is waiting for your answer. Press ctrl+s to stash this message, then answer"
+		: "/handover is clearing the conversation. Your message is back in the prompt box: send it once that is done";
+}
+
 export function formatScan({ secrets, failure }: SecretScan) {
 	return [
 		secrets.length > 0 && `Possible secrets: ${secrets.join(", ")}.`,
@@ -95,10 +101,10 @@ export function formatScan({ secrets, failure }: SecretScan) {
 		.join(" ");
 }
 
-async function askToClear($: EngineInterface, path: string, scan: SecretScan) {
+async function askToClear($: EngineInterface, scan: SecretScan) {
 	try {
 		return await $.ui.ask(
-			`${formatScan(scan)} If it holds a real secret, edit ${path} first. Clear the conversation to this handover?`,
+			`${formatScan(scan)} If the handover holds a real secret, edit it first. Clear the conversation to this handover?`,
 			[SCAN_AGAIN, CLEAR_ANYWAY, KEEP_CONVERSATION],
 		);
 	} catch (err) {
@@ -128,7 +134,7 @@ export async function confirmClear(
 		return scan;
 	}
 
-	const answer = await askToClear($, path, scan);
+	const answer = await askToClear($, scan);
 
 	if (answer === SCAN_AGAIN) {
 		const next = await rescan($, path, scan);

@@ -16,6 +16,7 @@ import { formatRecentTurns } from "./handover-recent.ts";
 import {
 	confirmClear,
 	formatClearStatus,
+	formatDrop,
 	formatScan,
 	logScanFailure,
 	scanForSecrets,
@@ -406,6 +407,7 @@ export function registerHandover(on: On) {
 
 	// Pending from when the command returns until the conversation is cleared or kept
 	let clearing: Promise<void> | undefined;
+	let dropNotice = "";
 
 	registerMidTurnMessages(on);
 	registerTypedPrompts(on);
@@ -418,9 +420,7 @@ export function registerHandover(on: On) {
 		}
 
 		if (e.origin.kind === "composer") {
-			return {
-				drop: "/handover is clearing the conversation. Your message is back in the prompt box: send it once that is done",
-			};
+			return { drop: dropNotice };
 		}
 
 		// Only a Remote Control message is the user's own words
@@ -481,6 +481,7 @@ export function registerHandover(on: On) {
 
 		// Loading is refused while this hook holds the conversation, so a timer does it once the
 		// command has returned
+		dropNotice = formatDrop(scan);
 		clearing = new Promise((resolve) => {
 			$.clock.after(200, async () => {
 				await clearOnceConfirmed($, path, scan);
